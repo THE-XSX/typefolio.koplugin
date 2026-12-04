@@ -907,6 +907,7 @@ function TypeFolio:_generateDialogueTaggedCopy(touchmenu_instance, opts)
     end
 
     local function syncAndOpen(out_path)
+        EpubDialogueTagger.registerEdition(src_path, out_path, lfs)
         pcall(function()
             local DocSettings = require("docsettings")
             local dest_settings = DocSettings:open(out_path)
