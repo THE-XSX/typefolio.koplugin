@@ -390,6 +390,7 @@ function EpubBatch.processOne(item, opts, lfs_mod)
         if opts.sync_sidecar ~= false then
             syncSidecar(src_path, out_path, lfs)
         end
+        EpubDialogueTagger.registerEdition(src_path, out_path, lfs)
 
         return {
             status = "done",
