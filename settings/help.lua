@@ -9,30 +9,6 @@
 -- TypeFolio user guide and help submenu builder
 local HelpSettings = {}
 
--- The Calibre regex guide, as lines. Exported because the health report shows the same
--- guide at the bottom of its own text viewer; it used to carry a second, hand-typed copy
--- of these regexes, and the copy had been abbreviated into something that silently
--- matches nothing when pasted into Calibre.
-HelpSettings.CALIBRE_REGEX_KEYS = {
-    "HELP_CALIBRE_UNDERLINE",
-    "HELP_CALIBRE_DIALOGUE",
-    "HELP_CALIBRE_TITLE",
-    "HELP_CALIBRE_QUOTE",
-    "HELP_CALIBRE_DROPCAP",
-}
-
-function HelpSettings.calibreRegexLines(tr, with_title)
-    local lines = {}
-    if with_title then
-        table.insert(lines, tr("HELP_CALIBRE_REGEX_TITLE"))
-    end
-    for _, key in ipairs(HelpSettings.CALIBRE_REGEX_KEYS) do
-        if #lines > 0 then table.insert(lines, "") end
-        table.insert(lines, tr(key))
-    end
-    return lines
-end
-
 function HelpSettings.subItems(ctx)
     local tr = ctx.tr
     local showInfo = ctx.showInfo
@@ -46,8 +22,6 @@ function HelpSettings.subItems(ctx)
                     tr("HELP_TITLE"),
                     "",
                     tr("HELP_RENDERING"),
-                    "",
-                    tr("HELP_PAINT_LIMITS"),
                     "",
                     tr("HELP_SKIP_HEADINGS"),
                     "",

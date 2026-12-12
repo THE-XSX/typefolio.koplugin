@@ -21,6 +21,7 @@ local EpubDialogueTagger = ModuleLoader.load(PLUGIN_ROOT, "tools/epub_dialogue_t
 local BatchCopySettings = ModuleLoader.load(PLUGIN_ROOT, "settings/batch_copy.lua")
 
 local ConfirmBox = require("ui/widget/confirmbox")
+local InputDialog = require("ui/widget/inputdialog")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 
@@ -38,13 +39,24 @@ local TINT_LABELS = {
 local TINT_LEVEL_LABELS = {
     light = "Light gray", medium = "Medium gray", strong = "Dark gray",
 }
-local FONT_COLOR_LABELS = {
-    default = "Default",
-    black = "Pure black",
-    dark = "Dark gray",
-    medium = "Medium gray",
-    light = "Light gray",
+local FONT_COLOR_LABELS = Config.FONT_COLOR_LABELS
+
+local GRAYSCALE_COLOR_IDS = { "black", "dark", "medium", "light" }
+local READING_COLOR_IDS = {
+    "ink_blue", "indigo", "slate", "forest", "teal",
+    "sepia", "ochre", "burgundy", "crimson", "plum",
 }
+
+local function formatFontColorLabel(tr, value)
+    if type(value) ~= "string" or value == "" or value == "default" then
+        return tr("Default")
+    end
+    local preset_label = FONT_COLOR_LABELS[value]
+    if preset_label then
+        return tr(preset_label)
+    end
+    return Config.normalizeHexColor(value) or tr("Default")
+end
 
 local function readConfig(ctx)
     if ctx.getReadonlyConfig then
@@ -67,16 +79,6 @@ local function setParam(ctx, tweak_key, name, value)
     local config = ctx.getConfig(ctx.ui)
     config.tweak_params[tweak_key] = config.tweak_params[tweak_key] or {}
     config.tweak_params[tweak_key][name] = value
-    ctx.applyStyle(config)
-end
-
-local function getEmphasisPainter(ctx, name)
-    return readConfig(ctx).emphasis_painter[name]
-end
-
-local function setEmphasisPainter(ctx, name, value)
-    local config = ctx.getConfig(ctx.ui)
-    config.emphasis_painter[name] = value
     ctx.applyStyle(config)
 end
 
@@ -210,6 +212,140 @@ local function listAvailableFontFaces(ctx)
     return faces
 end
 
+TweakMenus.listAvailableFontFaces = listAvailableFontFaces
+
+local function openCustomColorDialog(ctx, tweak_key, opts, touchmenu_instance)
+    local tr = ctx.tr
+    local T = ctx.T
+    local current = getParam(ctx, tweak_key, "font_color") or "default"
+    local initial = Config.resolveFontColorHex(current) or ""
+
+    local dialog
+    dialog = InputDialog:new{
+        title = tr("Enter hex color (e.g. #2B4C7E)"),
+        input = initial,
+        buttons = {{
+            {
+                text = tr("Cancel"),
+                id = "close",
+                callback = function() UIManager:close(dialog) end,
+            },
+            {
+                text = tr("Set"),
+                is_enter_default = true,
+                callback = function()
+                    local hex = Config.normalizeHexColor(dialog:getInputText())
+                    if not hex then
+                        ctx.notify(tr("Enter a valid hex color (e.g. #2B4C7E)"))
+                        return
+                    end
+                    local config = ctx.getConfig(ctx.ui)
+                    config.tweak_params[tweak_key] = config.tweak_params[tweak_key] or {}
+                    config.tweak_params[tweak_key].font_color = hex
+                    if opts and opts.auto_enable then
+                        config.tweaks[tweak_key] = true
+                    end
+                    ctx.applyStyle(config)
+                    ctx.notify(T(tr("Font color set to %1"), hex))
+                    UIManager:close(dialog)
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function TweakMenus.fontColorItems(ctx, tweak_key, opts)
+    local tr = ctx.tr
+    local T = ctx.T
+    local auto_enable = opts and opts.auto_enable == true
+    local allow_when_disabled = opts and opts.allow_when_disabled == true
+
+    local currentColor = function()
+        return getParam(ctx, tweak_key, "font_color") or "default"
+    end
+    local isCustomHex = function()
+        local val = currentColor()
+        return val ~= "default" and FONT_COLOR_LABELS[val] == nil and Config.normalizeHexColor(val) ~= nil
+    end
+    local enabledFn = function()
+        return allow_when_disabled or readConfig(ctx).tweaks[tweak_key] == true
+    end
+    local selectColor = function(value, touchmenu_instance)
+        local config = ctx.getConfig(ctx.ui)
+        config.tweak_params[tweak_key] = config.tweak_params[tweak_key] or {}
+        config.tweak_params[tweak_key].font_color = value
+        if auto_enable and value ~= "default" then
+            config.tweaks[tweak_key] = true
+        end
+        ctx.applyStyle(config)
+        if touchmenu_instance then touchmenu_instance:updateItems() end
+    end
+
+    local items = {
+        {
+            text = tr("Default"),
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = enabledFn,
+            checked_func = function() return currentColor() == "default" end,
+            callback = function(touchmenu_instance)
+                selectColor("default", touchmenu_instance)
+            end,
+            separator = true,
+        },
+        {
+            text_func = function()
+                if isCustomHex() then
+                    return T(tr("Custom hex color (%1)…"), currentColor())
+                end
+                return tr("Custom hex color…")
+            end,
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = enabledFn,
+            checked_func = isCustomHex,
+            callback = function(touchmenu_instance)
+                openCustomColorDialog(ctx, tweak_key, opts, touchmenu_instance)
+            end,
+            separator = true,
+        },
+    }
+
+    for _, id in ipairs(GRAYSCALE_COLOR_IDS) do
+        local hex = Config.FONT_COLOR_HEX[id]
+        table.insert(items, {
+            text = string.format("%s (%s)", tr(FONT_COLOR_LABELS[id] or id), hex),
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = enabledFn,
+            checked_func = function() return currentColor() == id end,
+            callback = function(touchmenu_instance)
+                selectColor(id, touchmenu_instance)
+            end,
+        })
+    end
+    items[#items].separator = true
+
+    for _, id in ipairs(READING_COLOR_IDS) do
+        local hex = Config.FONT_COLOR_HEX[id]
+        table.insert(items, {
+            text = string.format("%s (%s)", tr(FONT_COLOR_LABELS[id] or id), hex),
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = enabledFn,
+            checked_func = function() return currentColor() == id end,
+            callback = function(touchmenu_instance)
+                selectColor(id, touchmenu_instance)
+            end,
+        })
+    end
+
+    return items
+end
+
 function TweakMenus.dialogueFontItems(ctx)
     local tr = ctx.tr
     local T = ctx.T
@@ -334,78 +470,6 @@ function TweakMenus.dialogueTintItems(ctx)
     return items
 end
 
-function TweakMenus.emphasisItems(ctx)
-    local tr = ctx.tr
-    local T = ctx.T
-    local on = function() return getEmphasisPainter(ctx, "enabled") == true end
-    local defaults = Config.defaults().emphasis_painter
-    return {
-        {
-            text_func = function()
-                return T(tr("%1: %2"), tr("Emphasis dots painter"),
-                    on() and tr("Enabled") or tr("Disabled"))
-            end,
-            keep_menu_open = true,
-            checked_func = on,
-            callback = function(touchmenu_instance)
-                setEmphasisPainter(ctx, "enabled", not on())
-                if touchmenu_instance then touchmenu_instance:updateItems() end
-            end,
-            separator = true,
-        },
-        {
-            text_func = function()
-                local value = tonumber(getEmphasisPainter(ctx, "size")) or defaults.size
-                return T(tr("Dot size: %1 px"), tostring(value))
-            end,
-            keep_menu_open = true,
-            enabled_func = on,
-            callback = function(touchmenu_instance)
-                UIManager:show(SpinWidget:new{
-                    title_text = tr("Emphasis dot size"),
-                    value = tonumber(getEmphasisPainter(ctx, "size")) or defaults.size,
-                    value_min = Config.EMPHASIS_SIZE_MIN,
-                    value_max = Config.EMPHASIS_SIZE_MAX,
-                    value_step = 1,
-                    value_hold_step = 1,
-                    unit = "px",
-                    default_value = defaults.size,
-                    ok_always_enabled = true,
-                    callback = function(spin)
-                        setEmphasisPainter(ctx, "size", spin.value)
-                        if touchmenu_instance then touchmenu_instance:updateItems() end
-                    end,
-                })
-            end,
-        },
-        {
-            text_func = function()
-                local value = tonumber(getEmphasisPainter(ctx, "gap")) or defaults.gap
-                return T(tr("Dot spacing: %1 px"), tostring(value))
-            end,
-            keep_menu_open = true,
-            enabled_func = on,
-            callback = function(touchmenu_instance)
-                UIManager:show(SpinWidget:new{
-                    title_text = tr("Emphasis dot spacing"),
-                    value = tonumber(getEmphasisPainter(ctx, "gap")) or defaults.gap,
-                    value_min = Config.EMPHASIS_GAP_MIN,
-                    value_max = Config.EMPHASIS_GAP_MAX,
-                    value_step = 1,
-                    value_hold_step = 2,
-                    unit = "px",
-                    default_value = defaults.gap,
-                    ok_always_enabled = true,
-                    callback = function(spin)
-                        setEmphasisPainter(ctx, "gap", spin.value)
-                        if touchmenu_instance then touchmenu_instance:updateItems() end
-                    end,
-                })
-            end,
-        },
-    }
-end
-
 function TweakMenus.tweakSubItems(ctx, key)
     local tr = ctx.tr
     local T = ctx.T
@@ -447,6 +511,23 @@ function TweakMenus.tweakSubItems(ctx, key)
                   function(v) return tr(TINT_LABELS[v]) end) },
             paramToggle(ctx, key, "italic", "Italic text"),
         }
+    elseif key == "body_color" then
+        return {
+            tweakEnableItem(ctx, key, "Body font color"),
+            {
+                text_func = function()
+                    local val = getParam(ctx, "body_color", "font_color") or "default"
+                    return T(tr("Font color: %1"), formatFontColorLabel(tr, val))
+                end,
+                sub_item_table_func = function()
+                    return TweakMenus.fontColorItems(ctx, "body_color", {
+                        auto_enable = true,
+                        allow_when_disabled = true,
+                    })
+                end,
+            },
+            paramToggle(ctx, key, "include_headings", "Also color chapter headings"),
+        }
     elseif key == "dialogue_style" then
         local items = {}
         local doc_file = ctx.ui and ctx.ui.document and ctx.ui.document.file
@@ -463,11 +544,10 @@ function TweakMenus.tweakSubItems(ctx, key)
         table.insert(items, {
             text_func = function()
                 local val = getParam(ctx, "dialogue_style", "font_color") or "default"
-                return T(tr("Font color: %1"), tr(FONT_COLOR_LABELS[val] or "Default"))
+                return T(tr("Font color: %1"), formatFontColorLabel(tr, val))
             end,
             enabled_func = function() return readConfig(ctx).tweaks[key] == true end,
-            sub_item_table = paramRadio(ctx, key, "font_color", O.font_color,
-                function(v) return tr(FONT_COLOR_LABELS[v]) end),
+            sub_item_table_func = function() return TweakMenus.fontColorItems(ctx, "dialogue_style") end,
         })
         table.insert(items, {
             text_func = function()

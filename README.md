@@ -20,7 +20,7 @@
 
 | 序号 | 视觉元素 | 改造特性 | 对应设置与说明 |
 |:---:|:---|:---|:---|
-| **①** | **状态栏 (页眉与页脚)** | 顶部章节名 + 底部古典页码与进度条 | `状态栏`（Blitbuffer 独立引擎绘制，翻页零延迟；内置 9 组平台预设可一键切换） |
+| **①** | **状态栏 (页眉与页脚)** | 顶部章节名 + 底部古典页码与进度条 | `状态栏`（Blitbuffer 独立引擎绘制，翻页零延迟；内置 6 组平台预设可一键切换） |
 | **②** | **章节标题** | 标题左侧竖条边框 | `正文与章节` → `章节` → 边框位置选「左侧竖条」，自动左对齐并留足上下出版留白 |
 | **③** | **开篇首字** | 章节首字下沉放大 (Drop Caps) | `正文与章节` → `首字下沉`（放大 3.0em，跨 2~3 行，经典纸书开篇版式） |
 | **④** | **段落空隙** | 弹性 `em` 段落间距 | `正文与章节` → `段落间距`（随字号等比例呼吸缩放，告别密不透风排版） |
@@ -37,8 +37,8 @@
 顶层菜单收敛为 5 项，高频功能触手可及：
 
 1. **排版预设**：3 套基于真机实拍校准的内置全局预设（**微信读书风格**、**Kindle 原生风格**、**KOBO 原生风格**）、自定义预设管理（含「新书默认预设 ★」与 `.typefolio.json` 导入/导出）以及「恢复默认排版」。
-2. **正文与章节**：集中管理段落间距、对话样式（对话字体 + 字体颜色深浅 + 无损标注副本 + 自动打开副本）、章节标题装饰与起止线、信笺下划线、引用块装饰与首字下沉。
-3. **状态栏**：独立管理顶部页眉与底部页脚。支持勾选框快捷开关、9 组平台/设备状态栏局部预设（单独替换状态栏而不影响正文排版），以及三插槽、分割线、进度条与原生状态栏联动。
+2. **正文与章节**：集中管理**竖排排版（含划线与触控适配）**、**正文字体颜色**（正文与对话各自独立选色，支持护眼彩色预设与自定义 `#RRGGBB`）、段落间距、对话样式（对话字体 + 对话独立色彩 + 无损标注副本 + 自动打开副本）、章节标题装饰与章节分页、信笺线与下划线（左栏勾选一键开关 + 实线/短虚线/密点/粗细调整）、引用块装饰与首字下沉。
+3. **状态栏**：独立管理顶部页眉与底部页脚。支持勾选框快捷开关、6 组平台/设备状态栏局部预设（单独替换状态栏而不影响正文排版），以及 15 种三插槽内容、5 种分割线/进度条与原生状态栏禁用防误触。
 4. **使用指南**：内置概览与渲染说明、手势与预设说明。
 5. **改动后预览页面**（默认开）：每次修改设置后自动临时收起菜单预览页面效果，轻触任意位置即原样回到当前子菜单。
 
@@ -52,17 +52,15 @@
 | **Kindle 原生风格** | 紧凑出版风、适中行距（142%）、窄左右边距（左右 12 / 上下 26）、清晰段间距（`0.60em`） | 经典简洁章节分页 | 页眉居中 24h 时间；页脚左下全书剩余时间 + 右下阅读百分比 |
 | **KOBO 原生风格** | 典雅宽边距（左右 24 / 上下 32）、适中行距（148%）、较大段间距（`0.85em`） | 标题居左 + 左侧 3px 实线竖条与双倍留白 | 页眉居中章节进度；页脚居中书名与古典页码 + 底部微型进度条 |
 
-### 自动混合渲染（后台透明调度）
-
-插件在后台自动为不同效果选择最优渲染后端，无需手工切换底层渲染模式：
+### 双路协同渲染（透明调度）
 
 | 效果类别 | 渲染后端 | 特点 |
 | --- | --- | --- |
-| 逐行下划线、章节起止线 | 直接绘制（`registerViewModule`） | 不影响行高、不与原书 CSS 冲突、改粗细/笔触即时重绘 |
-| 段落间距、段落底线、强调词下划线、对话字体/Class 着色、章节标题装饰、引用块、首字下沉 | 官方 Style tweaks（`styletweaks/99_typefolio.css`） | 依赖 DOM 结构或字形重排，翻页零额外绘制开销 |
+| 正立竖排排版、信笺逐行下划线 | 直接绘制与引擎接管（`registerViewModule` + `VerticalEngine`） | 不影响原书行高、不与原书 CSS 冲突、改粗细/笔触即时重绘 |
+| 正文/对话双色、对话字体/底色、段落间距、章节标题装饰、章节分页、引用块、首字下沉 | 官方 Style tweaks（`styletweaks/99_typefolio.css`） | 纯 CSS 样式注入，翻页零额外绘制开销 |
 | 自定义顶部页眉 & 底部页脚状态栏 | 独立 `Blitbuffer` 状态栏引擎 | 弹性多槽防重叠、`TextWidget` 复用、翻页零中间缓冲分配 |
 
-直接绘制的下划线取 crengine 返回的物理文字框宽度（从行首第一个字到行末最后一个字），两端对齐段落内部的字间距空隙也会连贯画上，行首缩进与段尾空白处不会多画线。默认跳过标题与引用块（可在 **「正文与章节 → 信笺线与下划线」** 内直接开关）。
+直接绘制的下划线取 crengine（或竖排引擎）返回的物理文字框宽度/列高（从行首第一个字到行末最后一个字），两端对齐段落内部的字间距空隙也会连贯画上，行首缩进与段尾空白处不会多画线。默认跳过标题与引用块（可在 **「正文与章节 → 信笺线与下划线」** 内直接开关）。
 
 ### 功能与参数全景表
 
@@ -70,14 +68,15 @@
 
 | 功能分类 | 特效 / 参数名称 | 可调参数与选项 | 作用机制 |
 | --- | --- | --- | --- |
-| **正文与章节** | **段落间距** | 相对 `em` 间距（`0.00 ~ 1.50 em`，步进 `0.05`） | `p { margin-top: 0; margin-bottom: X em }`（随字号等比缩放，跨尺寸屏幕比例一致） |
-| | **对话样式** | **对话字体 & 字体颜色 & 字体底色 & 字体加粗/斜体 & 无损副本**：从设备字体中指定对话独立字体；字体颜色（默认/纯黑/深灰/中灰/浅灰）；字体底色（底色开启、浅灰/中灰/深灰）；字体加粗；字体斜体；内置本地一键生成 `.tf_dlg.epub` 对话副本（原书不动，自动迁移配置与进度并支持打开原书时自动检测与自动打开副本） | `.tf-dlg` / `.dialogue` 等走 CSS，零翻页运行时开销 |
-| | **章节标题装饰** | 边框位置（上下 / 仅下 / 仅上 / **左侧竖条** / 无）、线样式、粗细 `1-5px`、是否居中 | `h1`~`h3`, `.title`, `.chapter-title`（CSS）；左侧竖条自动左对齐并留足上下留白 |
-| | **章节分页 & 起止线** | 章节前分页（支持居中段落回退）；章节开头/结尾标记独立开关，样式（单线 / 双线 / 五点）与 1–3 档粗细 | 分页走 CSS；起止线基于目录由 Painter 覆盖绘制，不改行高 |
-| | **信笺线与下划线** | 类型（无 / 逐行下划线 / 段落底线 / 强调词下划线）、笔触（实线 / 短虚线 / 密点 / 加粗实线）、线粗细（`1.0-2.0px` 及自定义 px）、跳过标题 / 跳过引用块 | 逐行下划线直接绘制，段落/强调词自动走 CSS |
+| **正文与章节** | **竖排排版** | 开关、划线高亮与触控适配、下划线与划线位置（文字左侧/右侧） | 内置直排引擎不旋转屏幕也不依赖旋转字体，直接使用普通字体正立绘制自上而下、自右向左列阵并自动转换竖排标点，支持正文/对话双色、选词查词、竖向划线与信笺竖线 |
+| | **正文字体颜色** | 独立于对话的**正文颜色**（默认 / 4 档灰阶 / 10 档护眼彩色预设 + 自定义 `#RRGGBB` 色号）、章节标题一并着色 | CSS 注入正文颜色规则；与对话颜色完全解耦，可实现「正文深墨/暖褐 + 对话黛蓝/深青」双色阅读 |
+| | **段落间距** | 相对 `em` 间距（`0.00 ~ 1.50 em`，步进 `0.05`） | `p { margin-top: 0; margin-bottom: X em }`（随字号等比缩放） |
+| | **对话样式** | **对话字体 & 字体颜色 & 字体底色 & 字体加粗/斜体 & 无损副本**：从设备字体中指定对话独立字体；独立字体颜色（默认 / 4 档灰阶 / 10 档彩色预设 / 自定义 `#RRGGBB`）；字体底色（底色开启、浅灰/中灰/深灰）；字体加粗；字体斜体；内置本地一键生成 `.tf_dlg.epub` 对话副本 | `.tf-dlg` / `.dialogue` 等走高优先级 CSS（含内嵌 `<em>`/`<strong>` 色彩继承），稳定覆盖正文字体颜色 |
+| | **章节标题装饰 & 分页** | 边框位置（上下 / 仅下 / 仅上 / **左侧竖条** / 无）、线样式、粗细 `1-5px`、是否居中；章节前分页（支持居中段落回退） | `h1`~`h3`, `.title`, `.chapter-title`（CSS）；左侧竖条自动左对齐并留足上下留白 |
+| | **信笺线与下划线** | 左勾选框一键开关（未启用时笔触/粗细/跳过选项自动置灰）；笔触（平滑实线 / 标准短虚线 / 密点线）；线粗细（`1.0 / 1.5 / 2.0 / 2.5px` 及自定义 px）；跳过标题 / 跳过引用块 | 基于实际文字行框直接绘制（`Painter`），横排画字底、竖排按选定侧边画列侧 |
 | | **引用块装饰** | 左竖线粗细（`0-8px`）、背景底色（无 / 浅 / 中）、是否斜体 | `blockquote`, `.quote`, `.citation`（CSS） |
 | | **首字放大下沉** | 放大倍数（`1.5-3.5em`）、是否加粗 | `h1+p::first-letter`, `p:first-of-type`（CSS） |
-| **状态栏** | **页眉与页脚** | 9 组局部状态栏预设（微信读书 / Kindle 原生 / KOBO 原生 / KOBO 双端 / 掌阅 / 汉王 / 文石 / 极简纯页码 / 现代全功能）；顶部/底部快捷勾选开关；**禁用系统状态栏**（一键隐藏原生状态栏并开启系统「锁定状态栏」防误触）；左/中/右三插槽；分割线（无 / 实线 / 虚线 / 小圆点 / 微型进度条 / 自定义符号）；更多外观与选项（字号、加粗、边距偏移、章节起始页隐藏、原生状态栏联动） | `HeaderPainter` / `FooterPainter`（统一 `status_bar_helper.lua` 直接绘制于帧缓冲） |
+| **状态栏** | **页眉与页脚** | 6 组精选状态栏预设（极简居中 / 现代简约 / 经典三段 / Kindle 原生 / KOBO 原生 / KOBO 双端）；顶部/底部快捷勾选开关；**禁用系统状态栏**（一键隐藏原生状态栏并开启系统「锁定状态栏」防误触）；15 种左/中/右三插槽；5 种分割线（无 / 实线 / 虚线 / 小圆点 / 微型进度条）；更多外观与选项（字号、加粗、边距偏移、章节起始页隐藏、边距对齐） | `HeaderPainter` / `FooterPainter`（统一 `status_bar_helper.lua` 直接绘制于帧缓冲） |
 | **菜单行为** | **改动后预览页面** | 开 / 关（默认开），顶层菜单末行开关 | 修改后临时收起 `TouchMenu`，以透明 `TrapWidget` 接管任意点击/按键后原样恢复同一层子菜单 |
 
 边框位置选「无」时，只保留标题居中、不再占位留白，线样式与粗细一并灰置。特效未启用时其全部参数灰置。
@@ -102,7 +101,7 @@
 
 | 键 | 位置 | 含义 |
 | --- | --- | --- |
-| `typefolio_config` | doc_settings（每本书） | Schema v8：正文与章节微调、对话样式、着重号及自定义状态栏配置 |
+| `typefolio_config` | doc_settings（每本书） | Schema v10：竖排排版、正文与对话独立彩色字体、信笺下划线、章节微调及自定义状态栏配置 |
 | `style_tweaks` | doc_settings（官方键） | 本插件写入 `["99_typefolio.css"] = true/false` |
 | `typefolio_custom_presets` | G_reader_settings（全局） | 命名自定义预设快照（含一次性 KOReader 排版载荷） |
 | `typefolio_default_new_book_preset` | G_reader_settings（全局） | 新书默认预设名称；首次打开未配置的新书时自动套用 |
@@ -134,7 +133,7 @@ Type Folio adds platform-calibrated global typesetting presets (WeRead, Kindle N
 </div>
 
 The showcase above illustrates a typical combination of Type Folio's core capabilities:
-- **① Status Bar (Top Header & Bottom Footer)**: Centered chapter title, classical page numbers, and mini progress bar with chapter ticks rendered by Blitbuffer status-bar engine (9 built-in platform presets switchable with one click).
+- **① Status Bar (Top Header & Bottom Footer)**: Centered chapter title, classical page numbers, and mini progress bar with chapter ticks rendered by Blitbuffer status-bar engine (6 curated platform presets switchable with one click).
 - **② Chapter Title**: Classic publisher-style left vertical bar border with automatic left-alignment.
 - **③ Drop Caps**: Initial capital enlarged to 3.0em spanning 2–3 lines.
 - **④ Relative Paragraph Spacing**: Clean proportional `em` margins that scale gracefully across different font sizes.
@@ -144,20 +143,20 @@ The showcase above illustrates a typical combination of Type Folio's core capabi
 ### Streamlined Menu Map
 
 1. **Presets** — 3 built-in global platform presets (**WeRead Style**, **Kindle Native Style**, **Kobo Native Style**), custom presets (with "Default for new books ★" and versioned `.typefolio.json` import/export), plus **Restore default typesetting**.
-2. **Body & chapters** — **Paragraph spacing** (`0.00–1.50 em`), **Dialogue** (dedicated dialogue font + font color + font background tint + font bold + font italic + non-destructive local `.tf_dlg.epub` copy with auto-detection and progress sync), **Chapter headings** (including **Left vertical bar** & flush-left bottom rule), chapter page breaks & start/end ornaments, **Ruled lines & underlines** (with inline Skip headings / Skip blockquotes), **Blockquote**, and **Drop caps**.
-3. **Status bar** — 9 independent status-bar layout presets (swap top/bottom bars without disturbing body typography), quick checkmark toggles for **Custom top header** & **Custom bottom footer**, **Disable system status bar** (hide native status bar and lock it to prevent accidental taps), 3-slot customization, clean dividers (None / Solid / Dashed / Small dots / Progress bar / Custom symbol), and native status-bar sync.
+2. **Body & chapters** — **Vertical typesetting** (built-in upright vertical engine—no 90° rotation or special fonts needed—with touch/highlight/underline adaptation), **Body font color** (independent from dialogue, with grayscale + 10 curated reading colors + custom `#RRGGBB`), **Paragraph spacing** (`0.00–1.50 em`), **Dialogue** (dedicated dialogue font + independent font color & custom hex + background tint + bold/italic + non-destructive `.tf_dlg.epub` copy + batch folder tagging), **Chapters** (heading borders & chapter page breaks), **Ruled lines & underlines** (quick checkmark toggle, solid/dashed/dotted strokes, 1.0–2.5px & custom px, skip headings/blockquotes), **Blockquote**, and **Drop caps**.
+3. **Status bar** — 6 curated status-bar layout presets (swap top/bottom bars without disturbing body typography), quick checkmark toggles for **Custom top header** & **Custom bottom footer**, **Disable system status bar** (hide native status bar and lock it to prevent accidental taps), 15 slot contents across Left/Center/Right, and 5 clean dividers (None / Solid / Dashed / Small dots / Progress bar).
 4. **Help / user guide** — overview & rendering notes, gestures & presets guide.
 5. **Preview page after each change** — default on: steps the menu aside after every change so the page is visible, and any touch or key returns to the exact submenu, tab, and page.
 
-### Automatic Hybrid Rendering
+### Dual-Path Rendering
 
-Type Folio automatically selects the best backend behind the scenes: per-line underlines, chapter ornaments, and status bars are painted directly onto the framebuffer (zero line-height shift), while paragraph spacing, dialogue styling & fonts, chapter borders, blockquotes, and drop caps are emitted through KOReader's official Style tweaks (`styletweaks/99_typefolio.css`).
+Type Folio uses two fast, non-overlapping paths: **Vertical typesetting** and **Ruled lines** are painted directly on screen (`VerticalEngine` + `Painter`, zero line-height shift), while **Header/Footer status bars** use a unified zero-allocation `Blitbuffer` bar renderer (`HeaderPainter`/`FooterPainter`), and **Typography & structure tweaks** (body & dialogue colors, dialogue fonts, paragraph spacing, chapter borders/page breaks, blockquotes, drop caps) emit clean CSS through KOReader's official Style tweaks (`styletweaks/99_typefolio.css`).
 
 ### Settings Keys
 
 | Key | Where | Meaning |
 | --- | --- | --- |
-| `typefolio_config` | per book | Schema v8 typography, dialogue, emphasis, and status-bar configuration |
+| `typefolio_config` | per book | Schema v10 vertical layout, separate body/dialogue colors, typography, ruled lines, and status-bar configuration |
 | `style_tweaks["99_typefolio.css"]` | per book | Enables the generated stylesheet |
 | `typefolio_custom_presets` | global | Named preset snapshots (including one-shot KOReader layout payload) |
 | `typefolio_default_new_book_preset` | global | Optional preset auto-applied when opening a previously unconfigured book |
@@ -192,6 +191,27 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 ---
 
 ## 更新记录 / Changelog
+
+### 2026-12-09 (v3.6.0)
+
+- **全仓架构深度精简与去冗余（代码瘦身、零孤立模块、零死翻译键）**：
+  - **清理 15 个冗余/未挂载模块**：移除孤立或已废弃的 `core/folio_scene.lua`、`core/perf_counter.lua`、`core/render_planner.lua`、`painters/context_painter.lua`、`painters/dialogue_layout.lua`、`painters/emphasis_layout.lua`、`painters/mark_layout.lua`、`painters/semantic_layout.lua`、`settings/custom_header.lua`、`settings/custom_footer.lua`、`settings/folio_scenes.lua`、`settings/typesetting_tools.lua`、`tools/health_check.lua`、`tools/selector_helper.lua`、`tools/semantic_index.lua`；将轻量级引号扫描 `quoteRanges` 内联入 `core/vertical_engine.lua`。
+  - **砍掉高开销低收益「章首/章尾装饰」画笔**：精简「章节排版」为高频实用的 `章节标题装饰` 与 `章节分页`，消除 `ContextPainter` 整层绘制通路与不必要渲染开销。
+  - **精简「信笺线与下划线」为单路直接绘制 (`Painter`)**：移除 `para` / `em_only` / `marker`、`CSSTemplates.getUnderlineCss` 及 `thick` 特殊模式（自动迁移为 `solid` + `2.5px` 预设）；保留统一直接绘制，在「正文与章节 → 信笺线与下划线」提供左栏勾选框一键开关，未开启时笔触/粗细/跳过选项自动置灰。
+  - **收敛「状态栏」选项（Schema v10）**：移除 `facing_pages` 对开镜像、自定义文字分割线及重复的原生状态栏开关；将状态栏插槽收敛为 15 项常用插槽、预设收敛为 6 组精选布局、分割线收敛为 5 种样式（旧版配置与 `.typefolio.json` 预设导入自动向上兼容迁移，无损保留历史配置）。
+  - **清理核心缓存与双语词条**：简化 `core/book_context.lua`、`core/text_nodes.lua` 与 `core/engine.lua`，剥离全部死方法与性能打点开销；清扫 `i18n/locales/*.lua` 中 261 条历史死词条（严格保持 316/316 中英 1:1 镜像对齐），同时完整保留竖排排版、正文/对话独立彩色字体与 EPUB 对话副本批量工具链。
+
+### 2026-12-09 (v3.5.0)
+
+- **竖排排版与全链路划线支持 (`core/vertical_engine.lua`, `settings/vertical_layout.lua`)**：
+  - **内置正立直排引擎**：不旋转屏幕 90°、不依赖特殊旋转字体，直接将普通字体正立排布为自上而下、从右向左的竖排列阵；自动映射 `「」『』“”（）《》〈〉【】〔〕［］｛｝——……～` 等竖排标点，并将 `，。、；：` 微调至字格右上角，支持正文与对话独立分色与对话底色。
+  - **原生划线高亮与触控适配**：为每字精确建模 XPointer，接管 `getWordFromPosition`、`getNearestWordFromPosition`、`getTextFromPositions`、`getScreenBoxesFromPositions` 与 `ReaderView:drawHighlightRect`，实现长按选词、查词、拖选高亮与文字左侧/右侧竖向划线。
+  - **信笺线、着重号与章首/章尾装饰竖排适配**：直接绘制的 `Painter`（实线/短虚线/密点线）、CSS 下划线、`BookContext` 列序与居中/引用几何识别、`EmphasisLayout` 右侧着重号及 `MarkLayout` 章首右栏/章尾左栏装饰全部适配竖排。
+- **彩色字体功能（正文与对话完全独立）**：
+  - **色板与自定义 Hex (`Config.FONT_COLOR_PRESETS`)**：在原有 4 档灰阶外新增 10 组护眼彩色阅读预设（黛蓝、靛青、青灰蓝、松烟绿、深青、暖棕褐、赭石棕、酒红、朱砂红、深梅紫），并支持输入自定义 `#RRGGBB` / `#RGB` 色号（严格校验与规范化）。
+  - **正文独立着色 (`正文与章节 → 正文字体颜色`)**：独立控制正文文字颜色（可选「章节标题一并着色」），不影响对话配色。
+  - **对话独立着色 (`正文与章节 → 对话 → 字体颜色`)**：对话样式共享完整彩色色板与自定义色号输入，CSS 规则提高优先级并同步覆盖内嵌 `<em>`/`<strong>`/`<span>`，确保「正文 + 对话」双色搭配清晰不串色。
+  - **Schema v9 & 预设互通**：升级 `Config.SCHEMA_VERSION = 9`，`css/preset_codec.lua` 完整校验新增竖排与彩色字段。
 
 ### 2026-11-25 (v3.4.0)
 

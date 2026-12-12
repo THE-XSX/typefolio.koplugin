@@ -361,36 +361,14 @@ local SLOT_RESOLVERS = {
             StatusBarHelper.getBatteryInfo(ctx.ui).text)
     end,
 
-    battery_time = function(ctx)
-        return string.format("%s  %s",
-            StatusBarHelper.getBatteryInfo(ctx.ui).text,
-            StatusBarHelper.formatClock(false, ctx))
-    end,
-
     reading_percent = function(ctx) return string.format("%d%%", ctx.percent) end,
 
     page_progress = function(ctx)
         return string.format("%d / %d", ctx.page_num, ctx.total_pages)
     end,
 
-    page_progress_cn = function(ctx)
-        return string.format("%d 之 %d", ctx.page_num, ctx.total_pages)
-    end,
-
     progress_combo = function(ctx)
         return string.format("%d%% · %d/%d", ctx.percent, ctx.page_num, ctx.total_pages)
-    end,
-
-    progress_combo_cn = function(ctx)
-        return string.format("%d%% · %d 之 %d", ctx.percent, ctx.page_num, ctx.total_pages)
-    end,
-
-    pages_left_chapter = function(ctx)
-        local pages_left = StatusBarHelper.getChapterPagesLeft(ctx.ui, ctx.page_num)
-        if pages_left and pages_left > 0 then
-            return string.format(resolveStatusString(ctx, "STATUS_CHAPTER_PAGES_LEFT"), pages_left)
-        end
-        return resolveStatusString(ctx, "STATUS_CHAPTER_LAST_PAGE")
     end,
 
     time_left_chapter = function(ctx)
@@ -399,11 +377,6 @@ local SLOT_RESOLVERS = {
 
     time_left_book = function(ctx)
         return StatusBarHelper.getBookRemainingInfo(ctx.ui, ctx.page_num, ctx.total_pages, ctx).formatted
-    end,
-
-    time_left_book_pages = function(ctx)
-        local info = StatusBarHelper.getBookRemainingInfo(ctx.ui, ctx.page_num, ctx.total_pages, ctx)
-        return string.format("%s   %d/%d", info.formatted, ctx.page_num, ctx.total_pages)
     end,
 
     book_title_page_progress_cn = function(ctx)
@@ -525,27 +498,11 @@ local DIVIDER_PAINTERS = {
             end
         end
     end,
-
-    custom = function(bb, o)
-        local symbol = o.custom_symbol
-        if type(symbol) ~= "string" or symbol == "" then return end
-        -- 9 raw, because getFace scales it. The repeat count needs the device-pixel
-        -- advance instead, hence the separate scaled estimate.
-        local face = Font:getFace("cfont", 9)
-        if not face then return end
-        local advance = math.max(1, Screen:scaleBySize(9))
-        -- Over-repeat by one, then let max_width clip: the glyph advance is unknown
-        -- here, so the alternative is a measure pass per repetition.
-        local repeats = math.max(1, math.floor(o.width / advance) + 1)
-        local widget = makeTextWidget(string.rep(symbol .. " ", repeats), face, false, o.width)
-        widget:paintTo(bb, o.x, o.y)
-        widget:free()
-    end,
 }
 
 StatusBarHelper.DIVIDER_PAINTERS = DIVIDER_PAINTERS
 
-function StatusBarHelper.paintDivider(bb, divider_type, x, y, width, thickness, progress, custom_symbol, chapter_ticks)
+function StatusBarHelper.paintDivider(bb, divider_type, x, y, width, thickness, progress, chapter_ticks)
     local id = StatusBarHelper.canonicalDivider(divider_type)
     if id == "none" or not width or width <= 0 then return end
     local painter = DIVIDER_PAINTERS[id]
@@ -557,7 +514,6 @@ function StatusBarHelper.paintDivider(bb, divider_type, x, y, width, thickness, 
         width = width,
         thickness = math.max(1, thickness or 1),
         progress = progress,
-        custom_symbol = custom_symbol,
         chapter_ticks = chapter_ticks,
     })
 end
@@ -604,15 +560,9 @@ function StatusBarHelper:paintBar(bb, opts)
         lang = opts.lang,
     }
 
-    local left_slot, center_slot, right_slot = cfg.left, cfg.center, cfg.right
-    -- Facing pages: mirror the outer/inner slots on odd pages like a printed book.
-    if cfg.facing_pages == true and (page_num % 2 == 1) then
-        left_slot, right_slot = right_slot, left_slot
-    end
-
-    local left_text = StatusBarHelper.resolveSlotText(left_slot, ctx)
-    local center_text = StatusBarHelper.resolveSlotText(center_slot, ctx)
-    local right_text = StatusBarHelper.resolveSlotText(right_slot, ctx)
+    local left_text = StatusBarHelper.resolveSlotText(cfg.left, ctx)
+    local center_text = StatusBarHelper.resolveSlotText(cfg.center, ctx)
+    local right_text = StatusBarHelper.resolveSlotText(cfg.right, ctx)
 
     -- Build each active slot's TextWidget at most once during width probing, then
     -- reuse that exact widget directly whenever it fits inside its final budget
@@ -775,7 +725,6 @@ function StatusBarHelper:paintBar(bb, opts)
             usable_w,
             thickness,
             page_num / page_count,
-            cfg.divider_custom_char,
             chapter_ticks
         )
     end

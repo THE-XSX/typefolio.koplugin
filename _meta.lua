@@ -8,7 +8,7 @@
 return {
     name = "typefolio",
     fullname = "文笺 (Type Folio)",
-    description = "为 EPUB 等排版书提供全局排版预设、信笺横线、对话/章节/段落微调及自定义状态栏。",
+    description = "为 EPUB 等排版书提供全局排版预设、竖排排版与划线支持、正文/对话独立彩色字体、信笺下划线、章节与段落微调及自定义状态栏。",
     author = "THE-XSX",
-    version = "3.4.0",
+    version = "3.6.0",
 }

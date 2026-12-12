@@ -17,153 +17,10 @@ local Config = ModuleLoader.load(PLUGIN_ROOT, "core/config.lua")
 
 local CSSTemplates = {}
 
--- 默认参数
-CSSTemplates.defaults = {
-    line_thickness = "1.5px",
-    line_offset = "2px",
-    dash_pattern = "normal",
-}
-
-local function buildExcludeSelectors(skip_headings, skip_blockquotes)
-    local exclude_selectors = {}
-    if skip_headings then
-        table.insert(exclude_selectors, "h1 span, h2 span, h3 span, h4 span, h5 span, h6 span")
-        table.insert(exclude_selectors, "h1 em, h1 i, h1 u, h1 mark, h2 em, h2 i, h2 u, h2 mark, h3 em, h3 i, h3 u, h3 mark, h4 em, h4 i, h4 u, h4 mark, h5 em, h5 i, h5 u, h5 mark, h6 em, h6 i, h6 u, h6 mark")
-        table.insert(exclude_selectors, 'p[align="center"] span, p[align="CENTER"] span, p[align="centre"] span, p[align="middle"] span')
-        table.insert(exclude_selectors, ".title span, .chapter-title span, .chaptertitle span, p.center span, div.center span")
-        table.insert(exclude_selectors, 'p[style*="center"] span, p[style*="CENTER"] span')
-    end
-    if skip_blockquotes then
-        table.insert(exclude_selectors, "blockquote span, blockquote em, blockquote i, blockquote u, blockquote mark")
-    end
-    return exclude_selectors
-end
-
--- 构建动态下划线 CSS (纯外科手术级样式，绝对不破坏原书段落首行缩进与行距)
-function CSSTemplates.getUnderlineCss(key, thickness, dash_pattern, skip_headings, skip_blockquotes)
-    thickness = thickness or "1.5px"
-    dash_pattern = dash_pattern or "normal"
-    if skip_headings == nil then skip_headings = true end
-    if skip_blockquotes == nil then skip_blockquotes = true end
-
-    -- 兼容旧键名（统一来源：Config.UNDERLINE_ALIASES）
-    local alias = Config.UNDERLINE_ALIASES[key]
-    if alias then
-        key = alias.underline
-    end
-
-    -- 补全 px 单位
-    if type(thickness) == "string" and not thickness:find("px") and tonumber(thickness) then
-        thickness = thickness .. "px"
-    end
-
-    -- 匹配 crengine 笔触样式 (dashed 短虚线 / dotted 点状虚线 / solid 实下划线)
-    local line_style = "dashed"
-    local cur_thickness = thickness
-
-    if dash_pattern == "solid" then
-        line_style = "solid"
-    elseif dash_pattern == "dense" then
-        line_style = "dotted"
-    elseif dash_pattern == "thick" then
-        line_style = "solid"
-        if cur_thickness == "1.5px" or cur_thickness == "1.0px" then
-            cur_thickness = "2.5px"
-        end
-    else
-        line_style = "dashed"
-    end
-
-    if key == "all_lines" then
-        local include_selectors = { "p span", "p em", "p i", "p u", "p a", "p font", "p b", "p strong", "div > span" }
-        if not skip_blockquotes then
-            table.insert(include_selectors, "blockquote span")
-        end
-
-        local exclude_selectors = buildExcludeSelectors(skip_headings, skip_blockquotes)
-        local inc_str = table.concat(include_selectors, ", ")
-        local exc_css = ""
-        if #exclude_selectors > 0 then
-            local exc_str = table.concat(exclude_selectors, ",\n")
-            if line_style == "solid" and cur_thickness == "1.5px" then
-                exc_css = string.format([[
-                %s {
-                    text-decoration: none !important;
-                }
-                ]], exc_str)
-            else
-                exc_css = string.format([[
-                %s {
-                    border-bottom: none !important;
-                    text-decoration: none !important;
-                }
-                ]], exc_str)
-            end
-        end
-
-        if line_style == "solid" and cur_thickness == "1.5px" then
-            return string.format([[
-                /* 全局文字逐行实下划线 */
-                %s {
-                    text-decoration: underline !important;
-                }
-                %s
-            ]], inc_str, exc_css)
-        else
-            return string.format([[
-                /* 全局文字逐行下划线 */
-                %s {
-                    text-decoration: none !important;
-                    border-bottom: %s %s #000000 !important;
-                }
-                %s
-            ]], inc_str, tostring(cur_thickness), line_style, exc_css)
-        end
-    elseif key == "para" then
-        return string.format([[
-            /* 段落底部画线 (完全保护原书段落属性) */
-            p {
-                border-bottom: %s %s #000000 !important;
-            }
-        ]], tostring(cur_thickness), line_style)
-    elseif key == "em_only" then
-        return string.format([[
-            /* 仅原书斜体/强调词下划线 */
-            em, i, u {
-                font-style: normal !important;
-                text-decoration: none !important;
-                border-bottom: %s %s #000000 !important;
-            }
-        ]], tostring(cur_thickness), line_style)
-    elseif key == "marker" then
-        local include_selectors = { "p span", "p em", "p i", "u", "mark" }
-        if not skip_blockquotes then
-            table.insert(include_selectors, "blockquote span")
-        end
-        local exclude_selectors = buildExcludeSelectors(skip_headings, skip_blockquotes)
-        local exc_css = ""
-        if #exclude_selectors > 0 then
-            exc_css = string.format([[
-            %s {
-                background-color: transparent !important;
-            }
-            ]], table.concat(exclude_selectors, ",\n"))
-        end
-        return string.format([[
-            /* 全局文字荧光笔高亮背景 */
-            %s {
-                text-decoration: none !important;
-                background-color: rgba(0, 0, 0, 0.12) !important;
-            }
-            %s
-        ]], table.concat(include_selectors, ", "), exc_css)
-    end
-    return ""
-end
-
 -- 高级排版特效库
 -- 每个特效是 function(params) -> css；params 缺省时由各自的 defaults 兜底。
 CSSTemplates.tweak_defaults = {
+    body_color = { font_color = "default", include_headings = false },
     dialogue_style = { tint = true, tint_level = "light", font_color = "default", bold = false, italic = false, font_family = "" },
     header_border = { border = "both", line_style = "solid", thickness = 1, centered = true,
         include_centered = true },
@@ -176,7 +33,7 @@ CSSTemplates.tweak_defaults = {
 -- 参数取值域，菜单与模板共用一份，避免两处各写各的
 CSSTemplates.tweak_options = {
     tint_level = { "light", "medium", "strong" },
-    font_color = { "default", "black", "dark", "medium", "light" },
+    font_color = Config.FONT_COLOR_IDS,
     line_style = { "solid", "dashed", "dotted" },
     border = { "both", "bottom", "top", "left", "none" },
     tint = { "none", "light", "medium" },
@@ -214,6 +71,30 @@ local function centeredTitlePairs()
 end
 
 CSSTemplates.layout_tweaks = {
+    body_color = function(params)
+        local defaults = CSSTemplates.tweak_defaults.body_color
+        local font_color = (params and params.font_color) or defaults.font_color or "default"
+        local hex = Config.resolveFontColorHex(font_color)
+        if not hex then return "" end
+        local include_headings = params and params.include_headings
+        if include_headings == nil then include_headings = defaults.include_headings end
+
+        local css = string.format([[
+        /* 正文独立字体颜色 */
+        body, p, div, li, dd, dt, td, th, p span, div > span, p em, p i, p strong, p b {
+            color: %s !important;
+        }
+    ]], hex)
+        if include_headings then
+            css = css .. string.format([[
+        h1, h2, h3, h4, h5, h6, .title, .chapter-title, .chaptertitle {
+            color: %s !important;
+        }
+    ]], hex)
+        end
+        return css
+    end,
+
     dialogue_style = function(params)
         local defaults = CSSTemplates.tweak_defaults.dialogue_style
         local tint = params and params.tint
@@ -231,12 +112,7 @@ CSSTemplates.layout_tweaks = {
             medium = "rgba(0, 0, 0, 0.16)",
             strong = "rgba(0, 0, 0, 0.25)",
         }
-        local font_colors = {
-            black  = "#000000",
-            dark   = "#444444",
-            medium = "#666666",
-            light  = "#888888",
-        }
+        local resolved_color = Config.resolveFontColorHex(font_color)
 
         -- Emit only declarations that are actively requested so e.g. switching dialogue
         -- font alone does not forcibly reset nested <em>/<strong> or add unwanted padding.
@@ -246,8 +122,8 @@ CSSTemplates.layout_tweaks = {
             -- CJK fallback font chain cleanly instead of substituting a CJK-incomplete serif.
             table.insert(decls, string.format('font-family: "%s" !important;', font_family))
         end
-        if font_color and font_colors[font_color] then
-            table.insert(decls, string.format("color: %s !important;", font_colors[font_color]))
+        if resolved_color then
+            table.insert(decls, string.format("color: %s !important;", resolved_color))
         end
         if bold then
             table.insert(decls, "font-weight: bold !important;")
@@ -263,13 +139,28 @@ CSSTemplates.layout_tweaks = {
         end
         if #decls == 0 then return "" end
 
-        -- 覆盖文笺离线标注 (.tf-dlg) 与常见对话 class
-        return string.format([[
+        -- 覆盖文笺离线标注 (.tf-dlg) 与常见对话 class；提高选择器优先级以稳定覆盖正文颜色
+        local css = string.format([[
         /* 对话文本样式 (.tf-dlg / .dialogue 等 class 标记) */
-        span.tf-dlg, .tf-dlg, span.dialogue, .dialogue, span.dialog, .dialog, span.speech, span.quote-text, span.dlg {
+        p span.tf-dlg, div span.tf-dlg, span.tf-dlg, .tf-dlg,
+        p span.dialogue, span.dialogue, .dialogue,
+        p span.dialog, span.dialog, .dialog,
+        p span.speech, span.speech,
+        p span.quote-text, span.quote-text,
+        p span.dlg, span.dlg {
             %s
         }
     ]], table.concat(decls, "\n            "))
+        if resolved_color then
+            css = css .. string.format([[
+        .tf-dlg em, .tf-dlg i, .tf-dlg strong, .tf-dlg b, .tf-dlg span,
+        .dialogue em, .dialogue i, .dialogue strong, .dialogue b, .dialogue span,
+        .dialog em, .dialog i, .dialog strong, .dialog b, .dialog span {
+            color: %s !important;
+        }
+    ]], resolved_color)
+        end
+        return css
     end,
 
     blockquote_box = function(params)
@@ -551,7 +442,7 @@ CSSTemplates.presets = {
         },
         custom_header = {
             enabled = true,
-            preset = "wechat_reading",
+            preset = "custom",
             left = "chapter_title",
             center = "none",
             right = "none",
@@ -561,7 +452,7 @@ CSSTemplates.presets = {
         },
         custom_footer = {
             enabled = true,
-            preset = "wechat_reading",
+            preset = "custom",
             left = "clock",
             center = "none",
             right = "page_progress",

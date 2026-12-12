@@ -12,7 +12,7 @@ local item_path = debug.getinfo(1, "S").source:sub(2)
 local SETTINGS_ROOT = item_path:match("(.*[/\\])") or ""
 local TextMarksSettings = dofile(SETTINGS_ROOT .. "text_marks.lua")
 local ChapterSettings = dofile(SETTINGS_ROOT .. "chapters.lua")
-local TweakMenus = dofile(SETTINGS_ROOT .. "tweak_menus.lua")
+local VerticalLayoutSettings = dofile(SETTINGS_ROOT .. "vertical_layout.lua")
 
 local TextStylingSettings = {}
 
@@ -25,6 +25,9 @@ end
 
 function TextStylingSettings.items(ctx)
     local tr = ctx.tr
+    local body_color_item = ctx.tweakItems({
+        { key = "body_color", text = "Body font color" },
+    })[1]
     local dialogue_item = ctx.tweakItems({
         { key = "dialogue_style", text = "Dialogue" },
     })[1]
@@ -35,10 +38,20 @@ function TextStylingSettings.items(ctx)
     })
 
     local items = {
+        VerticalLayoutSettings.entryItem(ctx),
         {
             text = tr("Ruled lines & underlines"),
+            keep_menu_open = true,
+            checked_func = function() return readConfig(ctx).underline == "all_lines" end,
+            checkmark_callback = function(touchmenu_instance)
+                local config = ctx.getConfig(ctx.ui)
+                config.underline = (config.underline == "all_lines") and "none" or "all_lines"
+                ctx.applyStyle(config)
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
             sub_item_table_func = function() return TextMarksSettings.items(ctx) end,
         },
+        body_color_item,
         dialogue_item,
         {
             text = tr("Chapters"),

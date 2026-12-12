@@ -15,19 +15,13 @@ local PLUGIN_ROOT = item_path:match("(.*[/\\]typefolio%.koplugin[/\\])") or item
 local ModuleLoader = dofile(PLUGIN_ROOT .. "core/module_loader.lua")
 local CSSTemplates = ModuleLoader.load(PLUGIN_ROOT, "css/css_templates.lua")
 local BookContext = ModuleLoader.load(PLUGIN_ROOT, "core/book_context.lua")
-local SemanticIndex = ModuleLoader.load(PLUGIN_ROOT, "tools/semantic_index.lua")
-local HealthCheck = ModuleLoader.load(PLUGIN_ROOT, "tools/health_check.lua")
-local SelectorHelper = ModuleLoader.load(PLUGIN_ROOT, "tools/selector_helper.lua")
 local EpubDialogueTagger = ModuleLoader.load(PLUGIN_ROOT, "tools/epub_dialogue_tagger.lua")
 local Painter = ModuleLoader.load(PLUGIN_ROOT, "painters/painter.lua")
-local ContextPainter = ModuleLoader.load(PLUGIN_ROOT, "painters/context_painter.lua")
 local HeaderPainter = ModuleLoader.load(PLUGIN_ROOT, "painters/header_painter.lua")
 local FooterPainter = ModuleLoader.load(PLUGIN_ROOT, "painters/footer_painter.lua")
 local Config = ModuleLoader.load(PLUGIN_ROOT, "core/config.lua")
-local PerfCounter = ModuleLoader.load(PLUGIN_ROOT, "core/perf_counter.lua")
-local RenderPlanner = ModuleLoader.load(PLUGIN_ROOT, "core/render_planner.lua")
 local Engine = ModuleLoader.load(PLUGIN_ROOT, "core/engine.lua")
-local FolioScene = ModuleLoader.load(PLUGIN_ROOT, "core/folio_scene.lua")
+local VerticalEngine = ModuleLoader.load(PLUGIN_ROOT, "core/vertical_engine.lua")
 local MenuPreview = ModuleLoader.load(PLUGIN_ROOT, "core/menu_preview.lua")
 local KOReaderSettings = ModuleLoader.load(PLUGIN_ROOT, "core/koreader_settings.lua")
 local PresetCodec = ModuleLoader.load(PLUGIN_ROOT, "css/preset_codec.lua")
@@ -46,8 +40,6 @@ local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
-local logger = require("logger")
-local time = require("ui/time")
 local util = require("util")
 local Screen = Device.screen
 local T = require("ffi/util").template
@@ -57,11 +49,7 @@ local CONFIG_KEY = "typefolio_config"
 local TWEAK_ID = "99_typefolio.css"
 local CUSTOM_PRESETS_KEY = "typefolio_custom_presets"
 local DEFAULT_NEW_BOOK_PRESET_KEY = "typefolio_default_new_book_preset"
-local LEGACY_EXPERIMENT_BACKUP_KEY = "typefolio_experiment_backup"
-local PLUGIN_VERSION = (dofile(PLUGIN_ROOT .. "_meta.lua") or {}).version or "0.0.0"
 local PRESET_FOLDER_NAME = "typefolio_presets"
-local PERF_ENABLED_KEY = "typefolio_performance_counters"
-local PERF_REPORT_FILENAME = "typefolio-performance.log"
 local PREVIEW_ON_CHANGE_KEY = "typefolio_preview_on_change"
 local BATCH_SETTINGS_KEY = "typefolio_batch_settings"
 
@@ -78,19 +66,6 @@ local DIALOGUE_SYNC_KEYS = {
     "font_face",
     "font_size",
 }
-
-local RENDER_POLICY_KEY = "typefolio_render_policy"
-local LEGACY_RENDER_MODE_KEY = "typefolio_render_mode"
-
-local function getRenderPolicy()
-    local policy = G_reader_settings:readSetting(RENDER_POLICY_KEY)
-    if policy == nil then
-        local legacy = G_reader_settings:readSetting(LEGACY_RENDER_MODE_KEY)
-        policy = legacy == "paint" and "paint" or (legacy == "css" and "css" or "auto")
-        G_reader_settings:saveSetting(RENDER_POLICY_KEY, policy)
-    end
-    return RenderPlanner.normalizePolicy(policy)
-end
 
 local function getStyleTweaksFolder()
     return DataStorage:getDataDir() .. "/styletweaks/"
@@ -171,24 +146,42 @@ local function renameCustomPreset(old_name, new_name)
     return true
 end
 
-local function buildUnderlineCss(config)
-    if not config or not config.underline or config.underline == "none" then return "" end
-    return CSSTemplates.getUnderlineCss(
-        config.underline, config.line_thickness, config.dash_pattern,
-        config.skip_headings ~= false, config.skip_blockquotes ~= false) or ""
-end
+local TWEAK_ORDER = {
+    "body_color",
+    "paragraph_spacing",
+    "header_border",
+    "chapter_pagebreak",
+    "blockquote_box",
+    "drop_caps",
+    "dialogue_style",
+}
 
 local function buildTweakCss(config)
     if not config then return "" end
+    local tweaks = config.tweaks or {}
     local parts = {}
-    for key, enabled in pairs(config.tweaks or {}) do
+    local emitted = {}
+    local function appendTweak(key)
         local template = CSSTemplates.layout_tweaks[key]
-        if enabled and template then
+        if tweaks[key] and template then
             local css = template(config.tweak_params[key])
             if css and css ~= "" then table.insert(parts, css) end
         end
     end
-    table.sort(parts)
+    for _, key in ipairs(TWEAK_ORDER) do
+        emitted[key] = true
+        appendTweak(key)
+    end
+    local extra_keys = {}
+    for key, enabled in pairs(tweaks) do
+        if enabled and not emitted[key] then
+            table.insert(extra_keys, key)
+        end
+    end
+    table.sort(extra_keys)
+    for _, key in ipairs(extra_keys) do
+        appendTweak(key)
+    end
     return table.concat(parts, "\n\n")
 end
 
@@ -217,14 +210,7 @@ local function applyStyle(self, config, opts)
         config = Config.clone(config)
         config.koreader_settings = {}
     end
-    local result
-    if self.perf_counter then
-        result = self.perf_counter:measure("phase.engine.apply", function()
-            return self.engine:apply(config, { persist = persist })
-        end)
-    else
-        result = self.engine:apply(config, { persist = persist })
-    end
+    local result = self.engine:apply(config, { persist = persist })
     self._cached_config = result.config
     local header_on = result.config and result.config.custom_header
         and result.config.custom_header.enabled == true
@@ -238,8 +224,6 @@ local function applyStyle(self, config, opts)
         KOReaderSettings.syncNativeFooterBar(self.ui, footer_on)
         self._last_footer_enabled = footer_on
     end
-    FolioScene.publish(self.ui, result.config, persist)
-    self.last_apply = result
     return result
 end
 
@@ -309,6 +293,7 @@ local function uniquePresetName(name, presets)
 end
 
 local EFFECT_LABELS = {
+    body_color = "Body font color",
     dialogue_style = "Dialogue highlight",
     blockquote_box = "Blockquote decoration",
     header_border = "Chapter heading decoration",
@@ -317,23 +302,13 @@ local EFFECT_LABELS = {
     drop_caps = "Newspaper drop caps",
 }
 
-local function folioSceneLabel(value)
-    return tr(Config.FOLIO_SCENE_LABELS[value] or Config.FOLIO_SCENE_LABELS.off)
-end
-
 local function enabledEffects(config)
     local effects = {}
     for key, enabled in pairs(config.tweaks or {}) do
         if enabled then table.insert(effects, tr(EFFECT_LABELS[key] or key)) end
     end
-    local awareness = config.awareness or {}
-    local chapter = awareness.chapter or {}
-    if chapter.start and chapter.start.enabled
-            or chapter["end"] and chapter["end"].enabled then
-        table.insert(effects, tr("Chapter-aware typesetting"))
-    end
-    if config.semantic_drawing and config.semantic_drawing.enabled then
-        table.insert(effects, tr("Semantic drawing"))
+    if config.vertical_layout and config.vertical_layout.enabled then
+        table.insert(effects, tr("Vertical typesetting"))
     end
     table.sort(effects)
     return #effects > 0 and table.concat(effects, ", ") or tr("None")
@@ -372,24 +347,7 @@ function TypeFolio:_initEngine()
     if self.engine then return end
     self.engine = Engine.new({
         config = Config,
-        planner = RenderPlanner,
-        get_policy = getRenderPolicy,
         painter_available = function() return self.painter ~= nil end,
-        get_capabilities = function(config)
-            -- Only pay for book-level HTML/TOC dialogue class probing when CSS dialogue
-            -- styling is actually enabled; books with dialogue CSS off pay zero FFI on open.
-            local wants_css_dialogue = type(config) == "table"
-                and type(config.tweaks) == "table"
-                and config.tweaks.dialogue_style == true
-            if not wants_css_dialogue then
-                return { has_dialogue_class = false }
-            end
-            return {
-                has_dialogue_class = self.book_context
-                    and self.book_context:hasDialogueClassMarkup() or false,
-            }
-        end,
-        build_underline_css = buildUnderlineCss,
         build_tweak_css = buildTweakCss,
         persist = function(config)
             self.ui.doc_settings:saveSetting(CONFIG_KEY, config)
@@ -401,19 +359,25 @@ function TypeFolio:_initEngine()
                 if self.ui.styletweak then self.ui.styletweak:updateCssText(true) end
             end
         end,
-        apply_painter = function(enabled, config, plan)
-            if self.perf_counter then self.perf_counter:mark("config.apply_painter") end
+        apply_vertical = function(config, vopts)
+            local vert_on = config.vertical_layout and config.vertical_layout.enabled == true
+            if self.book_context then
+                self.book_context:setVerticalState(vert_on)
+            end
+            if self.vertical_engine then
+                self.vertical_engine:apply(config, vopts)
+            end
+        end,
+        apply_painter = function(enabled, config)
             if self.painter then
                 self.painter.enabled = enabled
                 self.painter:setConfig(config)
             end
-            if self.context_painter then self.context_painter:setConfig(config, plan) end
             if self.header_painter then self.header_painter:setConfig(config) end
             if self.footer_painter then self.footer_painter:setConfig(config) end
             if self.book_context then self.book_context:invalidate("config_apply") end
         end,
         refresh = function()
-            if self.perf_counter then self.perf_counter:mark("paint.refresh_requested") end
             UIManager:setDirty(self.ui.view and self.ui.view.dialog, "partial")
         end,
     })
@@ -424,11 +388,6 @@ function TypeFolio:init()
         self.ui.menu:registerToMainMenu(self)
         return
     end
-    self.perf_counter = PerfCounter.new{
-        enabled = G_reader_settings:readSetting(PERF_ENABLED_KEY) == true,
-        clock = function() return time.to_ms(time.monotonic()) end,
-    }
-    self.perf_counter:mark("event.plugin_init")
     self:_initEngine()
     self:_initMenuPreview()
     self:onDispatcherRegisterActions()
@@ -445,9 +404,6 @@ function TypeFolio:_initMenuPreview()
             local ok, TrapWidget = pcall(require, "ui/widget/trapwidget")
             if not ok or type(TrapWidget) ~= "table" then return nil end
             return TrapWidget:new{ dismiss_callback = dismiss_callback }
-        end,
-        mark = function(name)
-            if self.perf_counter then self.perf_counter:mark(name) end
         end,
     }
 end
@@ -540,7 +496,6 @@ end
 
 function TypeFolio:onReaderReady()
     if not (self.ui and self.ui.document) or self.ui.paging then return end
-    if self.perf_counter then self.perf_counter:mark("event.reader_ready") end
     self._cached_config = nil
     self._doc_has_tag_marker = nil
     self._last_header_enabled = nil
@@ -578,41 +533,25 @@ function TypeFolio:onReaderReady()
     self.book_context = BookContext.new{
         ui = self.ui,
         screen_size = function() return Screen:getWidth(), Screen:getHeight() end,
-        perf = self.perf_counter,
     }
-    self.semantic_index = SemanticIndex.new{
-        context = self.book_context,
-        perf = self.perf_counter,
+    self.vertical_engine = VerticalEngine.new{
+        ui = self.ui,
+        Screen = Screen,
     }
     self.painter = Painter:new{
         context = self.book_context,
-        perf = self.perf_counter,
-    }
-    self.context_painter = ContextPainter:new{
-        context = self.book_context,
-        semantic_index = self.semantic_index,
-        perf = self.perf_counter,
     }
     self.header_painter = HeaderPainter:new{
         context = self.book_context,
-        perf = self.perf_counter,
         tr = tr,
     }
     self.footer_painter = FooterPainter:new{
         context = self.book_context,
-        perf = self.perf_counter,
         tr = tr,
     }
     self.view:registerViewModule("typefolio_painter", self.painter)
-    self.view:registerViewModule("typefolio_context_painter", self.context_painter)
     self.view:registerViewModule("typefolio_header_painter", self.header_painter)
     self.view:registerViewModule("typefolio_footer_painter", self.footer_painter)
-
-    local backup = self.ui.doc_settings:readSetting(LEGACY_EXPERIMENT_BACKUP_KEY)
-    if type(backup) == "table" then
-        self.ui.doc_settings:saveSetting(CONFIG_KEY, Config.normalize(backup))
-        self.ui.doc_settings:delSetting(LEGACY_EXPERIMENT_BACKUP_KEY)
-    end
 
     local saved_book_config = self.ui.doc_settings:readSetting(CONFIG_KEY)
     if saved_book_config == nil then
@@ -641,9 +580,8 @@ end
 
 function TypeFolio:_invalidatePainter(reason)
     reason = reason or "unknown"
-    if self.perf_counter then self.perf_counter:mark("event." .. reason) end
+    if self.vertical_engine then self.vertical_engine:invalidate() end
     if self.book_context then self.book_context:invalidate(reason) end
-    if self.semantic_index then self.semantic_index:invalidate(reason) end
     if self.header_painter then self.header_painter:invalidate(reason) end
     if self.footer_painter then self.footer_painter:invalidate(reason) end
 end
@@ -655,6 +593,7 @@ function TypeFolio:onDocumentPartiallyRerendered() self:_invalidatePainter("docu
 function TypeFolio:onChangeViewMode() self:_invalidatePainter("change_view_mode") end
 function TypeFolio:onSetPageMargins() self:_invalidatePainter("set_page_margins") end
 function TypeFolio:onSetStatusLine() self:_invalidatePainter("set_status_line") end
+function TypeFolio:onSetDimensions() self:_invalidatePainter("set_dimensions") end
 
 local function syncDialogueProgress(src_settings, dest_settings, src_doc)
     if not (src_settings and dest_settings) then return end
@@ -680,6 +619,10 @@ end
 function TypeFolio:onCloseDocument()
     if not (self.ui and self.ui.document) then return end
     if self.menu_preview then self.menu_preview:cancel() end
+    if self.vertical_engine then
+        self.vertical_engine:detach()
+        self.vertical_engine = nil
+    end
     self._cached_config = nil
     self._doc_has_tag_marker = nil
     self._last_header_enabled = nil
@@ -1019,81 +962,6 @@ function TypeFolio:_clearDialogueCache()
     end
 end
 
-function TypeFolio:_setPerformanceCountersEnabled(enabled)
-    enabled = enabled == true
-    G_reader_settings:saveSetting(PERF_ENABLED_KEY, enabled)
-    if not self.perf_counter then return end
-    if enabled then
-        self.perf_counter:setEnabled(true)
-        self.perf_counter:reset()
-        self.perf_counter:mark("event.counters_enabled")
-    else
-        self.perf_counter:mark("event.counters_disabled")
-        self.perf_counter:setEnabled(false)
-    end
-end
-
-function TypeFolio:_resetPerformanceCounters()
-    if not self.perf_counter then return end
-    self.perf_counter:reset()
-    self.perf_counter:mark("event.counters_reset")
-end
-
-function TypeFolio:_performanceReport()
-    local config = self:_getReadonlyConfig(self.ui)
-    local chapter = config.awareness and config.awareness.chapter or {}
-    local chapter_start = chapter.start and chapter.start.enabled == true
-    local chapter_end = chapter["end"] and chapter["end"].enabled == true
-    local configurable = self.ui and self.ui.document and self.ui.document.configurable or {}
-    local report_path = DataStorage:getDataDir() .. "/" .. PERF_REPORT_FILENAME
-    local lines = {
-        "Type Folio performance report",
-        "format_version=1",
-        "generated_at=" .. os.date("%Y-%m-%d %H:%M:%S"),
-        "typefolio_version=" .. PLUGIN_VERSION,
-        "report_path=" .. report_path,
-        string.format("screen=%dx%d", Screen:getWidth(), Screen:getHeight()),
-        "view_mode=" .. tostring(configurable.view_mode or "unknown"),
-        "visible_pages=" .. tostring(configurable.visible_pages or "unknown"),
-        "render_policy=" .. tostring(getRenderPolicy()),
-        "underline=" .. tostring(config.underline),
-        "dash_pattern=" .. tostring(config.dash_pattern),
-        "skip_headings=" .. tostring(config.skip_headings ~= false),
-        "skip_blockquotes=" .. tostring(config.skip_blockquotes ~= false),
-        "semantic_drawing=" .. tostring(config.semantic_drawing.enabled == true),
-        "semantic_diagnostics=" .. tostring(config.semantic_drawing.diagnostics == true),
-        "dialogue_painter=" .. tostring(config.dialogue_painter.enabled == true),
-        "dialogue_backend=" .. tostring(self.last_apply and self.last_apply.plan and self.last_apply.plan.dialogue_backend or "unknown"),
-        "dialogue_mode=" .. tostring(config.dialogue_painter.mode),
-        "dialogue_lang=" .. tostring(config.dialogue_painter.lang),
-        "emphasis_painter=" .. tostring(config.emphasis_painter.enabled == true),
-        "chapter_start=" .. tostring(chapter_start),
-        "chapter_end=" .. tostring(chapter_end),
-        "",
-        self.perf_counter and self.perf_counter:format() or "counter_unavailable=true",
-    }
-    return table.concat(lines, "\n"), report_path
-end
-
-function TypeFolio:_logPerformanceReport(report)
-    for line in (report .. "\n"):gmatch("(.-)\n") do
-        logger.info("[TYPEFOLIO-PERF]", line)
-    end
-end
-
-function TypeFolio:_getPerformanceReport()
-    if self.perf_counter then self.perf_counter:mark("event.report_generated") end
-    local report, path = self:_performanceReport()
-    local file, err = io.open(path, "w")
-    if file then
-        file:write(report)
-        file:write("\n")
-        file:close()
-    end
-    self:_logPerformanceReport(report)
-    return report, file and path or nil, err
-end
-
 function TypeFolio:_buildContext()
     local ctx
     ctx = {
@@ -1103,8 +971,6 @@ function TypeFolio:_buildContext()
         Screen = Screen,
         Device = Device,
         Config = Config,
-        RENDER_POLICY_KEY = RENDER_POLICY_KEY,
-        getRenderPolicy = getRenderPolicy,
         getConfig = function(ui) return getConfig(ui) end,
         getReadonlyConfig = function(ui) return self:_getReadonlyConfig(ui) end,
         applyStyle = function(config, opts)
@@ -1170,10 +1036,6 @@ function TypeFolio:_buildContext()
                 self.ui.file_chooser:refreshPath()
             end
         end,
-        isDialoguePainterSuppressedByCss = function()
-            return self.last_apply and self.last_apply.plan
-                and self.last_apply.plan.dialogue_suppressed_by_css == true or false
-        end,
         canGenerateDialogueCopy = function() return self:_canGenerateDialogueCopy() end,
         hasExistingDialogueCopy = function()
             return self:_getCachedDialogueCopyPath() ~= nil
@@ -1205,26 +1067,7 @@ function TypeFolio:_buildContext()
         end,
         getDialogueCacheSummary = function() return self:_getDialogueCacheSummary() end,
         clearDialogueCache = function() return self:_clearDialogueCache() end,
-        getSemanticIndex = function() return self.semantic_index end,
-        getLastSelectorSnippet = function() return self.last_selector_snippet end,
-        setLastSelectorSnippet = function(val) self.last_selector_snippet = val end,
-        folioSceneLabel = function(val) return folioSceneLabel(val) end,
         enabledEffects = function(config) return enabledEffects(config) end,
-        performanceCountersEnabled = function()
-            return self.perf_counter and self.perf_counter:isEnabled() or false
-        end,
-        setPerformanceCountersEnabled = function(enabled)
-            self:_setPerformanceCountersEnabled(enabled)
-        end,
-        resetPerformanceCounters = function()
-            self:_resetPerformanceCounters()
-        end,
-        getPerformanceReport = function()
-            return self:_getPerformanceReport()
-        end,
-        getPerformanceCounter = function()
-            return self.perf_counter
-        end,
     }
     return ctx
 end

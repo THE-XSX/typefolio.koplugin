@@ -11,15 +11,12 @@ Engine.__index = Engine
 function Engine.new(opts)
     return setmetatable({
         config = assert(opts.config),
-        planner = assert(opts.planner),
-        get_policy = assert(opts.get_policy),
         painter_available = assert(opts.painter_available),
-        get_capabilities = opts.get_capabilities,
-        build_underline_css = assert(opts.build_underline_css),
         build_tweak_css = assert(opts.build_tweak_css),
         persist = assert(opts.persist),
         apply_css = assert(opts.apply_css),
         apply_painter = assert(opts.apply_painter),
+        apply_vertical = opts.apply_vertical,
         refresh = assert(opts.refresh),
         last_css = nil,
     }, Engine)
@@ -28,28 +25,21 @@ end
 function Engine:apply(value, opts)
     opts = opts or {}
     local config = self.config.normalize(value)
-    local capabilities = type(self.get_capabilities) == "function" and self.get_capabilities(config) or nil
-    local plan = self.planner.plan(config, self.get_policy(), self.painter_available(), capabilities)
-    local parts = {}
-
-    if plan.underline_backend == "css" then
-        local underline = self.build_underline_css(config)
-        if underline ~= "" then table.insert(parts, underline) end
-    end
-    local tweaks = self.build_tweak_css(config)
-    if tweaks ~= "" then table.insert(parts, tweaks) end
-    local css = table.concat(parts, "\n\n")
+    local css = self.build_tweak_css(config)
     local css_changed = css ~= self.last_css
+    local painter_enabled = config.underline == "all_lines" and self.painter_available()
 
     if opts.persist ~= false then self.persist(config) end
+    if type(self.apply_vertical) == "function" then
+        self.apply_vertical(config, { persist = opts.persist ~= false })
+    end
     self.apply_css(css, css ~= "", css_changed)
     self.last_css = css
-    self.apply_painter(plan.painter_enabled, config, plan)
+    self.apply_painter(painter_enabled, config)
     self.refresh()
 
     return {
         config = config,
-        plan = plan,
         css = css,
         css_changed = css_changed,
     }

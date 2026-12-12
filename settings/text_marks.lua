@@ -6,68 +6,11 @@
 -- See the LICENSE file in the project root for the full license text.
 
 -- settings/text_marks.lua
--- Text marks settings: underlines, strokes, thickness, and render policy
+-- Ruled lines & underlines settings: toggle, stroke pattern, thickness, skip rules
 local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
 
 local TextMarksSettings = {}
-
-function TextMarksSettings.renderModeItems(ctx)
-    local tr = ctx.tr
-    local getRenderPolicy = ctx.getRenderPolicy
-    local RENDER_POLICY_KEY = ctx.RENDER_POLICY_KEY
-    local getConfig = ctx.getConfig
-    local applyStyle = ctx.applyStyle
-    local ui = ctx.ui
-
-    local options = {
-        { key = "auto", text = tr("Automatic") },
-        { key = "css", text = tr("CSS compatibility mode") },
-        { key = "paint", text = tr("Prefer direct drawing") },
-    }
-    local items = {}
-    for _, option in ipairs(options) do
-        table.insert(items, {
-            text = option.text,
-            keep_menu_open = true,
-            radio = true,
-            checked_func = function() return getRenderPolicy() == option.key end,
-            callback = function(touchmenu_instance)
-                G_reader_settings:saveSetting(RENDER_POLICY_KEY, option.key)
-                applyStyle(getConfig(ui))
-                if touchmenu_instance then touchmenu_instance:updateItems() end
-            end,
-        })
-    end
-    items[#items].separator = true
-
-    local readConfig = ctx.getReadonlyConfig or getConfig
-
-    table.insert(items, {
-        text = tr("Skip headings and centered text"),
-        keep_menu_open = true,
-        checked_func = function() return readConfig(ui).skip_headings ~= false end,
-        callback = function(touchmenu_instance)
-            local config = getConfig(ui)
-            config.skip_headings = config.skip_headings == false
-            applyStyle(config)
-            if touchmenu_instance then touchmenu_instance:updateItems() end
-        end,
-    })
-
-    table.insert(items, {
-        text = tr("Skip blockquotes"),
-        keep_menu_open = true,
-        checked_func = function() return readConfig(ui).skip_blockquotes ~= false end,
-        callback = function(touchmenu_instance)
-            local config = getConfig(ui)
-            config.skip_blockquotes = config.skip_blockquotes == false
-            applyStyle(config)
-            if touchmenu_instance then touchmenu_instance:updateItems() end
-        end,
-    })
-    return items
-end
 
 function TextMarksSettings.thicknessDialog(ctx, touchmenu_instance)
     local tr = ctx.tr
@@ -100,10 +43,6 @@ function TextMarksSettings.thicknessDialog(ctx, touchmenu_instance)
                         return
                     end
                     if num > 20 then num = 20 end
-                    -- One decimal for whole numbers, so a hand-typed 2 spells itself
-                    -- "2.0px" and lights up the 2.0px radio row above instead of
-                    -- storing an equivalent-but-unlisted "2px" that leaves every row
-                    -- unchecked.
                     local value = (num == math.floor(num))
                         and (string.format("%.1f", num) .. "px")
                         or (string.format("%.2f", num):gsub("0+$", ""):gsub("%.$", "") .. "px")
@@ -120,50 +59,18 @@ function TextMarksSettings.thicknessDialog(ctx, touchmenu_instance)
     dialog:onShowKeyboard()
 end
 
-function TextMarksSettings.underlineItems(ctx)
-    local tr = ctx.tr
-    local getConfig = ctx.getConfig
-    local applyStyle = ctx.applyStyle
-    local ui = ctx.ui
-
-    local options = {
-        { key = "none", text = tr("None") },
-        { key = "all_lines", text = tr("Underline every line") },
-        { key = "para", text = tr("Underline paragraph bottoms") },
-        { key = "em_only", text = tr("Underline emphasized words only") },
-    }
-    local items = {}
-    for _, option in ipairs(options) do
-        table.insert(items, {
-            text = option.text,
-            keep_menu_open = true,
-            radio = true,
-            checked_func = function()
-                return getConfig(ui).underline == option.key
-            end,
-            callback = function(touchmenu_instance)
-                local config = getConfig(ui)
-                config.underline = option.key
-                applyStyle(config)
-                if touchmenu_instance then touchmenu_instance:updateItems() end
-            end,
-        })
-    end
-    items[#items].separator = true
-    return items
-end
-
 function TextMarksSettings.strokeItems(ctx)
     local tr = ctx.tr
     local getConfig = ctx.getConfig
+    local readConfig = ctx.getReadonlyConfig or getConfig
     local applyStyle = ctx.applyStyle
     local ui = ctx.ui
+    local isOn = function() return readConfig(ui).underline == "all_lines" end
 
     local options = {
         { key = "solid", text = tr("Smooth solid") },
         { key = "normal", text = tr("Standard dashes") },
         { key = "dense", text = tr("Dense dots") },
-        { key = "thick", text = tr("Thick solid") },
     }
     local items = {}
     for _, option in ipairs(options) do
@@ -171,7 +78,8 @@ function TextMarksSettings.strokeItems(ctx)
             text = option.text,
             keep_menu_open = true,
             radio = true,
-            checked_func = function() return getConfig(ui).dash_pattern == option.key end,
+            enabled_func = isOn,
+            checked_func = function() return readConfig(ui).dash_pattern == option.key end,
             callback = function(touchmenu_instance)
                 local config = getConfig(ui)
                 config.dash_pattern = option.key
@@ -186,20 +94,24 @@ end
 function TextMarksSettings.thicknessItems(ctx)
     local tr = ctx.tr
     local getConfig = ctx.getConfig
+    local readConfig = ctx.getReadonlyConfig or getConfig
     local applyStyle = ctx.applyStyle
     local ui = ctx.ui
+    local isOn = function() return readConfig(ui).underline == "all_lines" end
 
     local items = {}
     for _, preset in ipairs({
         { value = "1.0px", text = tr("1.0px") },
         { value = "1.5px", text = tr("1.5px") },
         { value = "2.0px", text = tr("2.0px") },
+        { value = "2.5px", text = tr("2.5px") },
     }) do
         table.insert(items, {
             text = preset.text,
             keep_menu_open = true,
             radio = true,
-            checked_func = function() return getConfig(ui).line_thickness == preset.value end,
+            enabled_func = isOn,
+            checked_func = function() return readConfig(ui).line_thickness == preset.value end,
             callback = function(touchmenu_instance)
                 local config = getConfig(ui)
                 config.line_thickness = preset.value
@@ -211,6 +123,7 @@ function TextMarksSettings.thicknessItems(ctx)
     table.insert(items, {
         text = tr("Custom thickness…"),
         keep_menu_open = true,
+        enabled_func = isOn,
         callback = function(touchmenu_instance) TextMarksSettings.thicknessDialog(ctx, touchmenu_instance) end,
     })
     return items
@@ -218,18 +131,44 @@ end
 
 function TextMarksSettings.items(ctx)
     local tr = ctx.tr
+    local T = ctx.T
     local getConfig = ctx.getConfig
     local readConfig = ctx.getReadonlyConfig or getConfig
     local applyStyle = ctx.applyStyle
     local ui = ctx.ui
+    local isOn = function() return readConfig(ui).underline == "all_lines" end
 
     return {
-        { text = tr("Line type"), sub_item_table = TextMarksSettings.underlineItems(ctx) },
-        { text = tr("Stroke style"), sub_item_table = TextMarksSettings.strokeItems(ctx) },
-        { text = tr("Line thickness"), sub_item_table = TextMarksSettings.thicknessItems(ctx), separator = true },
+        {
+            text_func = function()
+                return T(tr("%1: %2"), tr("Underline every line"),
+                    isOn() and tr("Enabled") or tr("Disabled"))
+            end,
+            keep_menu_open = true,
+            checked_func = isOn,
+            callback = function(touchmenu_instance)
+                local config = getConfig(ui)
+                config.underline = (config.underline == "all_lines") and "none" or "all_lines"
+                applyStyle(config)
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+            separator = true,
+        },
+        {
+            text = tr("Stroke style"),
+            enabled_func = isOn,
+            sub_item_table_func = function() return TextMarksSettings.strokeItems(ctx) end,
+        },
+        {
+            text = tr("Line thickness"),
+            enabled_func = isOn,
+            sub_item_table_func = function() return TextMarksSettings.thicknessItems(ctx) end,
+            separator = true,
+        },
         {
             text = tr("Skip headings and centered text"),
             keep_menu_open = true,
+            enabled_func = isOn,
             checked_func = function() return readConfig(ui).skip_headings ~= false end,
             callback = function(touchmenu_instance)
                 local config = getConfig(ui)
@@ -241,6 +180,7 @@ function TextMarksSettings.items(ctx)
         {
             text = tr("Skip blockquotes"),
             keep_menu_open = true,
+            enabled_func = isOn,
             checked_func = function() return readConfig(ui).skip_blockquotes ~= false end,
             callback = function(touchmenu_instance)
                 local config = getConfig(ui)

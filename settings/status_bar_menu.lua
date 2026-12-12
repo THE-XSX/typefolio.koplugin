@@ -22,7 +22,6 @@
 local item_path = debug.getinfo(1, "S").source:sub(2)
 local PLUGIN_ROOT = item_path:match("(.*[/\\]typefolio%.koplugin[/\\])") or item_path:match("(.*[/\\])settings[/\\]") or item_path:match("(.*[/\\])") or "plugins/typefolio.koplugin/"
 
-local Event = require("ui/event")
 local InputDialog = require("ui/widget/inputdialog")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
@@ -46,16 +45,11 @@ local SLOT_LABELS = {
     clock_12h = "Current time (12h e.g. 下午7:55)",
     battery = "Battery icon and percentage",
     time_battery = "Time · Battery icon and percentage",
-    battery_time = "Battery icon and percentage · Time",
     reading_percent = "Reading progress percentage (e.g. 1%)",
     page_progress = "Page progress (e.g. 42 / 319)",
-    page_progress_cn = "Page progress Chinese (e.g. 28 之 285)",
     progress_combo = "Progress · Page count (e.g. 42% · 45/320)",
-    progress_combo_cn = "Progress · Chinese pages (e.g. 42% · 28 之 285)",
-    pages_left_chapter = "Pages left in chapter (e.g. 本章还剩 5 页)",
     time_left_chapter = "Time left in chapter (e.g. 本章还剩：9分)",
     time_left_book = "Time left in book (e.g. 预计3时4分后读完)",
-    time_left_book_pages = "Time left in book & Pages (e.g. 预计3时4分后读完 42/319)",
     book_title_page_progress_cn = "Book title · Chinese pages (e.g. 浮生六记... · 28 之 285)",
     custom_text = "Custom text",
 }
@@ -66,18 +60,15 @@ local DIVIDER_LABELS = {
     dashed = "Dashed line",
     dots_small = "Small dots (· · ·)",
     progress_bar = "Mini reading progress bar",
-    custom = "Custom symbol / pattern",
 }
 
 -- Every preset describes BOTH bars. Applying one writes the complete pair, including
 -- enabled state, because the top and bottom status bars are one reading chrome.
--- `footer_name` overrides `name` in the footer menu where a bar-specific wording exists;
--- both spellings are already translated, so no new locale keys are needed here.
 local PRESETS = {
     minimal = {
         name = "Minimal (Centered chapter · No divider)",
         header = { enabled = true, left = "none", center = "chapter_title", right = "none", divider_style = "none" },
-        footer = { enabled = true, left = "none", center = "page_progress_cn", right = "none", divider_style = "none" },
+        footer = { enabled = true, left = "none", center = "page_progress", right = "none", divider_style = "none" },
     },
     modern = {
         name = "Modern (Left chapter · Right time/battery)",
@@ -87,12 +78,7 @@ local PRESETS = {
     classic = {
         name = "Classic (Left book · Center chapter · Right pages)",
         header = { enabled = true, left = "book_title", center = "chapter_title", right = "page_progress", divider_style = "none" },
-        footer = { enabled = true, left = "none", center = "page_progress_cn", right = "none", divider_style = "progress_bar" },
-    },
-    reading = {
-        name = "Reading (Left chapter · Center progress · Right time)",
-        header = { enabled = true, left = "chapter_title", center = "reading_percent", right = "clock", divider_style = "none" },
-        footer = { enabled = true, left = "time_left_chapter", center = "none", right = "progress_combo", divider_style = "none" },
+        footer = { enabled = true, left = "none", center = "page_progress", right = "none", divider_style = "progress_bar" },
     },
     wechat_duokan = {
         name = "Kindle Native (Centered time · Time left · Percent)",
@@ -107,39 +93,7 @@ local PRESETS = {
     kobo_split = {
         name = "Kobo Split (Book and chapter · Time and reading estimate)",
         header = { enabled = true, left = "book_title", center = "none", right = "chapter_title", divider_style = "none" },
-        footer = { enabled = true, left = "clock", center = "none", right = "time_left_book_pages", divider_style = "none" },
-    },
-    ireader = {
-        name = "iReader Style (Book and chapter · Reading estimate · Pages)",
-        header = { enabled = true, left = "book_title", center = "none", right = "chapter_title", divider_style = "none" },
-        footer = { enabled = true, left = "clock", center = "time_left_book", right = "page_progress", divider_style = "none" },
-    },
-    hanvon = {
-        name = "Hanvon Style (Chapter · Battery/time · Pages)",
-        header = { enabled = true, left = "chapter_title", center = "none", right = "none", divider_style = "none" },
-        footer = { enabled = true, left = "battery_time", center = "none", right = "page_progress", divider_style = "none" },
-    },
-    boox = {
-        name = "BOOX Style (Book/chapter · Time/battery · Percent)",
-        header = { enabled = true, left = "book_title", center = "chapter_title", right = "time_battery", divider_style = "none" },
-        footer = { enabled = true, left = "chapter_title", center = "none", right = "reading_percent", divider_style = "none" },
-    },
-    wechat_reading = {
-        name = "WeRead Style (Chapter · Time · Pages)",
-        header = { enabled = true, left = "chapter_title", center = "none", right = "none", divider_style = "none", hide_on_chapter_start = true },
-        footer = { enabled = true, left = "clock", center = "none", right = "page_progress", divider_style = "none" },
-    },
-    minimal_pages = {
-        name = "Minimalist Pages (No header)",
-        footer_name = "Minimalist Pages (Centered X of Y)",
-        header = { enabled = false, left = "none", center = "none", right = "none", divider_style = "none" },
-        footer = { enabled = true, left = "none", center = "page_progress_cn", right = "none", divider_style = "none" },
-    },
-    modern_full = {
-        name = "Modern Full (Left chapter · Right time/battery)",
-        footer_name = "Modern Full (Left chapter time · Right combo progress · Progress bar)",
-        header = { enabled = true, left = "chapter_title", center = "none", right = "time_battery", divider_style = "none" },
-        footer = { enabled = true, left = "time_left_chapter", center = "none", right = "progress_combo_cn", divider_style = "progress_bar" },
+        footer = { enabled = true, left = "clock", center = "none", right = "time_left_book", divider_style = "none" },
     },
 }
 
@@ -385,102 +339,6 @@ local function toggleRow(ctx, bar, label, key, default_on, extra_enabled)
     }
 end
 
--- The crengine "alt status bar" at the top of the page. 0 enables it, 1 disables it
--- (crengine's own convention). It only exists for reflowable documents, and main.lua's
--- applyStyle forces it off while the custom header is painting, so the row is disabled
--- in both of those cases instead of silently losing the user's tap.
-local function nativeTopRow(ctx, bar)
-    local tr = ctx.tr
-    local T = ctx.T
-    local function configurable()
-        local ui = ctx.ui
-        if ui and ui.rolling and ui.document then return ui.document.configurable end
-        return nil
-    end
-    local function isOn()
-        local conf = configurable()
-        return conf ~= nil and conf.status_line == 0
-    end
-    return {
-        text_func = function()
-            local status = isOn() and tr("Enabled") or tr("Disabled")
-            return T(tr("%1: %2"), tr("KOReader native top status bar"), status)
-        end,
-        keep_menu_open = true,
-        enabled_func = function()
-            return configurable() ~= nil and not barOn(ctx, bar)
-        end,
-        checked_func = isOn,
-        callback = function(touchmenu_instance)
-            local conf = configurable()
-            if not conf then return end
-            local next_val = isOn() and 1 or 0
-            conf.status_line = next_val
-            -- ReaderConfig persists configurable under the copt_ prefix on close; write
-            -- it now too so the choice survives a crash mid-session.
-            if ctx.ui.doc_settings then
-                pcall(function() ctx.ui.doc_settings:saveSetting("copt_status_line", next_val) end)
-            end
-            pcall(function() ctx.ui:handleEvent(Event:new("SetStatusLine", next_val)) end)
-            if touchmenu_instance then touchmenu_instance:updateItems() end
-        end,
-    }
-end
-
--- KOReader's own bottom bar. Visibility lives in view.footer_visible and is changed
--- through ReaderFooter:applyFooterMode + refreshFooter; the doc_settings key
--- "footer_visible" and the methods setVisible / recalculateMargins this row used to
--- call have never existed, so the row did nothing but redraw its own label.
-local function nativeBottomRow(ctx, bar)
-    local tr = ctx.tr
-    local T = ctx.T
-    local function footer()
-        local ui = ctx.ui
-        local f = ui and ui.view and ui.view.footer
-        if f and f.mode_list and f.applyFooterMode then return f end
-        return nil
-    end
-    local function isVisible()
-        local ui = ctx.ui
-        return ui ~= nil and ui.view ~= nil and ui.view.footer_visible == true
-    end
-    return {
-        text_func = function()
-            local status = isVisible() and tr("Visible") or tr("Hidden")
-            return T(tr("KOReader native bottom status bar: %1"), status)
-        end,
-        keep_menu_open = true,
-        enabled_func = function() return footer() ~= nil and not barOn(ctx, bar) end,
-        checked_func = isVisible,
-        callback = function(touchmenu_instance)
-            local f = footer()
-            if not f then return end
-            local off = f.mode_list.off or 0
-            local target
-            if isVisible() then
-                target = off
-            else
-                local settings = rawget(_G, "G_reader_settings")
-                local saved = settings and settings:readSetting("reader_footer_mode")
-                if type(saved) == "number" and saved ~= off then
-                    target = saved
-                else
-                    target = f.mode_list.page_progress or 1
-                end
-            end
-            pcall(function() f:applyFooterMode(target) end)
-            local settings = rawget(_G, "G_reader_settings")
-            if settings then
-                pcall(function() settings:saveSetting("reader_footer_mode", target) end)
-            end
-            if f.refreshFooter then
-                pcall(function() f:refreshFooter(true, true) end)
-            end
-            if touchmenu_instance then touchmenu_instance:updateItems() end
-        end,
-    }
-end
-
 function StatusBarMenu.items(ctx, bar, options)
     local spec = BARS[bar]
     if not spec then return {} end
@@ -525,16 +383,6 @@ function StatusBarMenu.items(ctx, bar, options)
             return cfg().divider_style == "progress_bar"
         end),
         textInputRow(ctx, {
-            title = "Custom divider character / symbol",
-            text_func = function()
-                local char = cfg().divider_custom_char or barDefault(bar, "divider_custom_char")
-                return T(tr("Custom divider symbol: %1"), tostring(char))
-            end,
-            enabled_func = function() return on() and cfg().divider_style == "custom" end,
-            get = function() return cfg().divider_custom_char or barDefault(bar, "divider_custom_char") end,
-            set = function(text) setParam(ctx, bar, "divider_custom_char", text) end,
-        }),
-        textInputRow(ctx, {
             title = "Custom slot text",
             allow_empty = true,
             text_func = function()
@@ -547,18 +395,9 @@ function StatusBarMenu.items(ctx, bar, options)
             separator = true,
         }),
         toggleRow(ctx, bar, "Bold text", "font_bold", false),
-        -- No italic row: KOReader's TextWidget has no italic field, so font_italic could
-        -- never render. The key is still accepted by Config for older saved settings.
         toggleRow(ctx, bar, "Hide on chapter start page", "hide_on_chapter_start", false),
-        toggleRow(ctx, bar, "Facing pages layout (Recto/Verso alternate)", "facing_pages", false),
         toggleRow(ctx, bar, "Align to page text margin", "margin_inset", true),
     }
-    advanced_items[#advanced_items].separator = true
-    if spec.native == "top" then
-        table.insert(advanced_items, nativeTopRow(ctx, bar))
-    else
-        table.insert(advanced_items, nativeBottomRow(ctx, bar))
-    end
 
     local items = {
         {

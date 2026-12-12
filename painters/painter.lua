@@ -17,8 +17,6 @@ local Device = require("device")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local Screen = Device.screen
 
-local MARKER_DARKEN = 0.12
-
 local Painter = WidgetContainer:extend{
     enabled = false,
     underline = "none",
@@ -34,6 +32,9 @@ function Painter:setConfig(config)
     self.line_thickness = tonumber((tostring(config.line_thickness or "1.5px"):gsub("px", ""))) or 1.5
     self.skip_headings = config.skip_headings ~= false
     self.skip_blockquotes = config.skip_blockquotes ~= false
+    local vl = type(config.vertical_layout) == "table" and config.vertical_layout or {}
+    self.vertical_enabled = vl.enabled == true
+    self.vertical_underline_side = (vl.underline_side == "right") and "right" or "left"
 end
 
 function Painter:invalidate(reason)
@@ -56,59 +57,52 @@ function Painter:paintLine(bb, box, thickness, dash, stride)
         local box_x = box.x
         local box_w = box.w
         local color = Blitbuffer.COLOR_BLACK
-        if self.perf then
-            self.perf:mark("paint.blit.paintRect",
-                math.max(0, math.floor((box_w - 1) / stride) + 1))
-        end
         for offset = 0, box_w - 1, stride do
             local w = (offset + dash <= box_w) and dash or (box_w - offset)
             bb:paintRect(box_x + offset, y, w, thickness, color)
         end
     else
-        if self.perf then self.perf:mark("paint.blit.paintRect") end
         bb:paintRect(box.x, y, box.w, thickness, Blitbuffer.COLOR_BLACK)
     end
 end
 
-function Painter:paintTo(bb, x, y)
-    if not self.enabled then return end
-    if self.underline ~= "all_lines" and self.underline ~= "marker" then return end
-    local perf_started = self.perf and self.perf:start()
-    if self.perf then self.perf:mark("paint.painter.frames") end
-
-    local lines = self:getLineBoxes()
-    if #lines == 0 then
-        if self.perf then self.perf:finish("phase.painter.paint", perf_started) end
-        return
-    end
-
-    if self.underline == "marker" then
-        if self.perf then self.perf:mark("paint.blit.darkenRect", #lines) end
-        for _, box in ipairs(lines) do
-            bb:darkenRect(box.x, box.y, box.w, box.h, MARKER_DARKEN)
-        end
-        if self.perf then self.perf:finish("phase.painter.paint", perf_started) end
-        return
-    end
-
-    local thickness = math.max(1, Screen:scaleBySize(
-        self.dash_pattern == "thick" and math.max(self.line_thickness, 2.5) or self.line_thickness))
-
-    local is_dashed = self.dash_pattern == "normal" or self.dash_pattern == "dense"
-    if is_dashed then
-        local is_dense = self.dash_pattern == "dense"
-        local dash = is_dense and Screen:scaleBySize(2) or Screen:scaleBySize(6)
-        local gap = is_dense and Screen:scaleBySize(2) or Screen:scaleBySize(4)
-        local stride = dash + gap
-        for _, box in ipairs(lines) do
-            self:paintLine(bb, box, thickness, dash, stride)
+function Painter:paintVerticalLine(bb, box, thickness, dash, stride, side)
+    local x = (side == "right") and (box.x + box.w - thickness) or box.x
+    if stride then
+        local box_y = box.y
+        local box_h = box.h
+        local color = Blitbuffer.COLOR_BLACK
+        for offset = 0, box_h - 1, stride do
+            local h = (offset + dash <= box_h) and dash or (box_h - offset)
+            bb:paintRect(x, box_y + offset, thickness, h, color)
         end
     else
-        for _, box in ipairs(lines) do
-            self:paintLine(bb, box, thickness)
+        bb:paintRect(x, box.y, thickness, box.h, Blitbuffer.COLOR_BLACK)
+    end
+end
+
+function Painter:paintTo(bb, _x, _y)
+    if not self.enabled or self.underline ~= "all_lines" then return end
+
+    local lines = self:getLineBoxes()
+    if #lines == 0 then return end
+
+    local thickness = math.max(1, Screen:scaleBySize(self.line_thickness))
+    local is_dashed = self.dash_pattern == "normal" or self.dash_pattern == "dense"
+    local dash, stride
+    if is_dashed then
+        local is_dense = self.dash_pattern == "dense"
+        dash = is_dense and Screen:scaleBySize(2) or Screen:scaleBySize(6)
+        local gap = is_dense and Screen:scaleBySize(2) or Screen:scaleBySize(4)
+        stride = dash + gap
+    end
+    for _, box in ipairs(lines) do
+        if self.vertical_enabled or box.h > box.w then
+            self:paintVerticalLine(bb, box, thickness, dash, stride, self.vertical_underline_side)
+        else
+            self:paintLine(bb, box, thickness, dash, stride)
         end
     end
-    if self.perf then self.perf:finish("phase.painter.paint", perf_started) end
 end
 
 return Painter

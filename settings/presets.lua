@@ -20,16 +20,14 @@ local PresetsSettings = {}
 
 local function presetSummary(ctx, bundle, current)
     local tr = ctx.tr
-    local folioSceneLabel = ctx.folioSceneLabel
     local enabledEffects = ctx.enabledEffects
     local config = bundle.config
-    return string.format("%s\n\n%s\n%s: %s → %s\n%s: %s/%s → %s/%s\n%s: %s → %s\n%s:\n%s\n→ %s",
+    return string.format("%s\n\n%s\n%s: %s → %s\n%s: %s/%s → %s/%s\n%s:\n%s\n→ %s",
         bundle.name,
         tr("Current → Imported"),
         tr("Underline"), current.underline, config.underline,
         tr("Stroke"), current.dash_pattern, current.line_thickness,
             config.dash_pattern, config.line_thickness,
-        tr("Folio scene"), folioSceneLabel(current.folio_scene), folioSceneLabel(config.folio_scene),
         tr("Effects"), enabledEffects(current), enabledEffects(config))
 end
 
@@ -454,6 +452,7 @@ function PresetsSettings.items(ctx)
             config.dash_pattern = "normal"
             config.tweaks = {}
             config.tweak_params = {}
+            config.vertical_layout = Config.defaults().vertical_layout
             config.koreader_settings = {}
             applyStyle(config)
             notify(tr("All typesetting tweaks reset"))
