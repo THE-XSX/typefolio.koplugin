@@ -42,6 +42,9 @@ local function validateVerticalLayout(value)
         enabled = true, mode = true, highlight_support = true,
         underline_side = true, rtl_page_turn = true,
         vertical_font = true, native_line_height = true,
+        first_line_indent = true, column_spacing = true, char_spacing = true,
+        paragraph_mode = true, heading_style = true, rule_style = true,
+        frame_thickness = true, frame_padding = true,
     }, "vertical layout field")
     if not ok then return nil, err end
     for _, name in ipairs({ "enabled", "highlight_support", "rtl_page_turn" }) do
@@ -49,8 +52,52 @@ local function validateVerticalLayout(value)
             return nil, "vertical_layout." .. name .. " must be a boolean"
         end
     end
+    if value.first_line_indent ~= nil then
+        local indent = value.first_line_indent
+        if type(indent) ~= "number" or indent ~= indent
+                or indent < 0 or indent > 2 or indent % 1 ~= 0 then
+            return nil, "vertical_layout.first_line_indent is out of range"
+        end
+    end
+    if value.column_spacing ~= nil then
+        local spacing = value.column_spacing
+        if type(spacing) ~= "number" or spacing ~= spacing
+                or spacing < 0 or spacing > 200 then
+            return nil, "vertical_layout.column_spacing is out of range"
+        end
+    end
+    if value.char_spacing ~= nil then
+        local spacing = value.char_spacing
+        if type(spacing) ~= "number" or spacing ~= spacing
+                or spacing < 100 or spacing > 140 then
+            return nil, "vertical_layout.char_spacing is out of range"
+        end
+    end
     if value.mode ~= nil and not oneOf(value.mode, { "canvas", "rotated", "native_css" }) then
         return nil, "vertical_layout.mode has an unsupported value"
+    end
+    if value.paragraph_mode ~= nil and not oneOf(value.paragraph_mode, Config.VERTICAL_PARAGRAPH_MODES) then
+        return nil, "vertical_layout.paragraph_mode has an unsupported value"
+    end
+    if value.heading_style ~= nil and not oneOf(value.heading_style, Config.VERTICAL_HEADING_STYLES) then
+        return nil, "vertical_layout.heading_style has an unsupported value"
+    end
+    if value.rule_style ~= nil and not oneOf(value.rule_style, Config.VERTICAL_RULE_STYLES) then
+        return nil, "vertical_layout.rule_style has an unsupported value"
+    end
+    if value.frame_thickness ~= nil then
+        local thickness = value.frame_thickness
+        if type(thickness) ~= "number" or thickness ~= thickness
+                or thickness < 1 or thickness > 6 or thickness % 1 ~= 0 then
+            return nil, "vertical_layout.frame_thickness is out of range"
+        end
+    end
+    if value.frame_padding ~= nil then
+        local padding = value.frame_padding
+        if type(padding) ~= "number" or padding ~= padding
+                or padding < 0 or padding > 30 then
+            return nil, "vertical_layout.frame_padding is out of range"
+        end
     end
     if value.underline_side ~= nil and not oneOf(value.underline_side, Config.VERTICAL_LINE_SIDES) then
         return nil, "vertical_layout.underline_side has an unsupported value"
@@ -94,9 +141,18 @@ local PARAM_RULES = {
         thickness = { min = 1, max = 5 },
         centered = "boolean",
         include_centered = "boolean",
+        bold = "boolean",
+        title_size = { "keep", "1.0", "1.1", "1.2", "1.3", "1.4" },
+        title_spacing = { "keep", "compact", "normal", "airy" },
     },
     paragraph_spacing = {
         gap = { min = 0, max = 1.5, fractional = true },
+    },
+    first_line_indent = {
+        indent = { "keep", "none", "1em", "2em" },
+    },
+    text_align = {
+        align = { "keep", "left", "justify" },
     },
     blockquote_box = {
         bar = { min = 0, max = 10 },
@@ -256,6 +312,22 @@ local function validateConfig(value)
     if value.dash_pattern ~= nil and type(value.dash_pattern) ~= "string" then
         return nil, "dash_pattern must be a string"
     end
+    if value.underline_mode ~= nil and not oneOf(value.underline_mode, Config.UNDERLINE_MODES) then
+        return nil, "underline_mode has an unsupported value"
+    end
+    if value.underline_extent ~= nil and not oneOf(value.underline_extent, Config.UNDERLINE_EXTENTS) then
+        return nil, "underline_extent has an unsupported value"
+    end
+    if value.underline_gap ~= nil then
+        local gap = value.underline_gap
+        if type(gap) ~= "number" or gap ~= gap or gap < 0 or gap > 40 then
+            return nil, "underline_gap is out of range"
+        end
+    end
+    if value.underline_position ~= nil
+            and not oneOf(value.underline_position, Config.UNDERLINE_POSITIONS) then
+        return nil, "underline_position has an unsupported value"
+    end
     if value.skip_headings ~= nil and type(value.skip_headings) ~= "boolean" then
         return nil, "skip_headings must be a boolean"
     end
@@ -306,15 +378,32 @@ local function validateConfig(value)
     return config
 end
 
+local function loadJson()
+    local ok, mod = pcall(require, "rapidjson")
+    if ok and type(mod) == "table" and type(mod.encode) == "function" and type(mod.decode) == "function" then
+        return mod
+    end
+    ok, mod = pcall(require, "json")
+    if ok and type(mod) == "table" and type(mod.encode) == "function" and type(mod.decode) == "function" then
+        return mod
+    end
+    return nil, "json library unavailable"
+end
+
 function PresetCodec.bundle(name, config, plugin_version)
     assert(validName(name), "preset name is required")
+    local normalized, err = validateConfig(config)
+    if not normalized then
+        error(err or "invalid preset config", 0)
+    end
     return {
         format = PresetCodec.FORMAT,
         version = PresetCodec.FORMAT_VERSION,
+        format_version = PresetCodec.FORMAT_VERSION,
         name = name,
         exported_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         plugin_version = plugin_version,
-        config = validateConfig(config),
+        config = normalized,
     }
 end
 
@@ -323,7 +412,8 @@ function PresetCodec.read(bundle)
     if bundle.format ~= PresetCodec.FORMAT then
         return nil, "not a Typefolio preset file"
     end
-    if bundle.version ~= PresetCodec.FORMAT_VERSION then
+    local ver = bundle.version ~= nil and bundle.version or bundle.format_version
+    if ver ~= PresetCodec.FORMAT_VERSION then
         return nil, "unsupported preset version"
     end
     if not validName(bundle.name) then
@@ -335,8 +425,30 @@ function PresetCodec.read(bundle)
         name = bundle.name,
         config = config,
         exported_at = bundle.exported_at,
-        plugin_version = bundle.plugin_version,
+        plugin_version = type(bundle.plugin_version) == "string" and bundle.plugin_version or nil,
     }
+end
+
+PresetCodec.validate = PresetCodec.read
+
+function PresetCodec.encode(name, config, plugin_version)
+    local json_mod, err = loadJson()
+    if not json_mod then error(err, 0) end
+    local payload = PresetCodec.bundle(name, config, plugin_version)
+    local ok, encoded = pcall(json_mod.encode, payload, { pretty = true })
+    if ok and type(encoded) == "string" then
+        return encoded
+    end
+    return json_mod.encode(payload)
+end
+
+function PresetCodec.decode(text)
+    if type(text) ~= "string" or text == "" then return nil, "empty preset" end
+    local json_mod, err = loadJson()
+    if not json_mod then return nil, err end
+    local ok, value = pcall(json_mod.decode, text)
+    if not ok then return nil, tostring(value) end
+    return PresetCodec.read(value)
 end
 
 return PresetCodec

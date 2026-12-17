@@ -30,6 +30,7 @@ local TweakMenus = ModuleLoader.load(PLUGIN_ROOT, "settings/tweak_menus.lua")
 local BatchCopySettings = ModuleLoader.load(PLUGIN_ROOT, "settings/batch_copy.lua")
 local I18n = ModuleLoader.load(PLUGIN_ROOT, "i18n/i18n.lua")
 local tr = I18n.new(PLUGIN_ROOT, { language_setting = "typefolio_language" })
+local PLUGIN_VERSION = (dofile(PLUGIN_ROOT .. "_meta.lua") or {}).version or "0.0.0"
 
 local CenterContainer = require("ui/widget/container/centercontainer")
 local DataStorage = require("datastorage")
@@ -80,7 +81,9 @@ local function setPreviewOnChangeEnabled(enabled)
 end
 
 local function saveCssToStyleTweaks(css)
-    local file = io.open(getStyleTweaksFolder() .. TWEAK_ID, "w")
+    local folder = getStyleTweaksFolder()
+    util.makePath(folder)
+    local file = io.open(folder .. TWEAK_ID, "w")
     if file then
         file:write(css)
         file:close()
@@ -149,6 +152,8 @@ end
 local TWEAK_ORDER = {
     "body_color",
     "paragraph_spacing",
+    "first_line_indent",
+    "text_align",
     "header_border",
     "chapter_pagebreak",
     "blockquote_box",
@@ -185,7 +190,7 @@ local function buildTweakCss(config)
     return table.concat(parts, "\n\n")
 end
 
-local function setTweakEnabled(ui, enabled)
+local function setTweakEnabled(ui, enabled, persist)
     if not ui then return end
 
     if ui.styletweak then
@@ -193,9 +198,13 @@ local function setTweakEnabled(ui, enabled)
     end
 
     if ui.doc_settings then
-        local tweaks = ui.doc_settings:readSetting("style_tweaks") or {}
-        tweaks[TWEAK_ID] = enabled
-        ui.doc_settings:saveSetting("style_tweaks", tweaks)
+        local existing = ui.doc_settings:readSetting("style_tweaks")
+        local cur_val = type(existing) == "table" and existing[TWEAK_ID] or nil
+        if persist ~= false or (cur_val ~= nil and cur_val ~= enabled) then
+            local tweaks = type(existing) == "table" and existing or {}
+            tweaks[TWEAK_ID] = enabled
+            ui.doc_settings:saveSetting("style_tweaks", tweaks)
+        end
     end
 end
 
@@ -299,6 +308,8 @@ local EFFECT_LABELS = {
     header_border = "Chapter heading decoration",
     chapter_pagebreak = "Chapter page break",
     paragraph_spacing = "Paragraph spacing",
+    first_line_indent = "First-line indent",
+    text_align = "Text alignment",
     drop_caps = "Newspaper drop caps",
 }
 
@@ -352,11 +363,15 @@ function TypeFolio:_initEngine()
         persist = function(config)
             self.ui.doc_settings:saveSetting(CONFIG_KEY, config)
         end,
-        apply_css = function(css, enabled, changed)
-            setTweakEnabled(self.ui, enabled)
+        apply_css = function(css, enabled, changed, persist)
+            local was_enabled = self.ui.styletweak and self.ui.styletweak.doc_tweaks
+                and self.ui.styletweak.doc_tweaks[TWEAK_ID] == true
+            setTweakEnabled(self.ui, enabled, persist)
             if changed then
                 saveCssToStyleTweaks(css)
-                if self.ui.styletweak then self.ui.styletweak:updateCssText(true) end
+                if self.ui.styletweak and (enabled or was_enabled) then
+                    self.ui.styletweak:updateCssText(true)
+                end
             end
         end,
         apply_vertical = function(config, vopts)
@@ -494,19 +509,37 @@ function TypeFolio:onShowBatchMenu()
     return true
 end
 
+function TypeFolio:_hasDocTagMarker(doc_file)
+    local active_file = self.ui and self.ui.document and self.ui.document.file
+    local target = doc_file or active_file
+    if type(target) ~= "string" or target == "" then return false end
+    if target == active_file and self._doc_has_tag_marker ~= nil then
+        return self._doc_has_tag_marker
+    end
+    local has_marker = false
+    if target:lower():match("%.epub$") then
+        has_marker = EpubDialogueTagger.hasTagMarker(target) == true
+    end
+    if target == active_file then
+        self._doc_has_tag_marker = has_marker
+    end
+    return has_marker
+end
+
 function TypeFolio:onReaderReady()
     if not (self.ui and self.ui.document) or self.ui.paging then return end
     self._cached_config = nil
     self._doc_has_tag_marker = nil
+    self._cached_copy_lookup = nil
     self._last_header_enabled = nil
     self._last_footer_enabled = nil
 
     local doc_file = self.ui and self.ui.document and self.ui.document.file
     if type(doc_file) == "string"
-            and not EpubDialogueTagger.isTaggedCopy(doc_file)
-            and not EpubDialogueTagger.hasTagMarker(doc_file) then
-        local cached_path = self:_getCachedDialogueCopyPath(doc_file)
-        if cached_path and lfs.attributes(cached_path) then
+            and doc_file:lower():match("%.epub$")
+            and not EpubDialogueTagger.isTaggedCopy(doc_file) then
+        local cached_path = self:_getCachedDialogueCopyPath(doc_file, { persist = true })
+        if cached_path and lfs.attributes(cached_path) and not self:_hasDocTagMarker(doc_file) then
             local auto_open = self.ui.doc_settings and self.ui.doc_settings:readSetting("typefolio_auto_open_copy")
             if auto_open ~= false and not self._switching_to_copy then
                 self._switching_to_copy = true
@@ -533,6 +566,7 @@ function TypeFolio:onReaderReady()
     self.book_context = BookContext.new{
         ui = self.ui,
         screen_size = function() return Screen:getWidth(), Screen:getHeight() end,
+        has_tag_marker = function() return self:_hasDocTagMarker() end,
     }
     self.vertical_engine = VerticalEngine.new{
         ui = self.ui,
@@ -625,16 +659,47 @@ function TypeFolio:onCloseDocument()
     end
     self._cached_config = nil
     self._doc_has_tag_marker = nil
+    self._cached_copy_lookup = nil
     self._last_header_enabled = nil
     self._last_footer_enabled = nil
     self._switching_to_copy = nil
     self:_syncDialogueCopyOnClose()
 end
 
-function TypeFolio:_getCachedDialogueCopyPath(src_path)
-    src_path = src_path or (self.ui and self.ui.document and self.ui.document.file)
+function TypeFolio:_getCachedDialogueCopyPath(src_path, opts)
+    opts = opts or {}
+    local persist = opts.persist == true
+    local active_file = self.ui and self.ui.document and self.ui.document.file
+    src_path = src_path or active_file
     if type(src_path) ~= "string" or src_path == "" then return nil end
     if EpubDialogueTagger.isTaggedCopy(src_path) then return src_path end
+
+    local function cacheResult(res)
+        if src_path == active_file then
+            self._cached_copy_lookup = { path = src_path, result = res or false }
+        end
+        return res
+    end
+
+    local function rememberPath(path)
+        if persist and self.ui and self.ui.doc_settings then
+            self.ui.doc_settings:saveSetting("typefolio_cached_copy", path)
+            self.ui.doc_settings:flush()
+        end
+        return cacheResult(path)
+    end
+
+    if src_path == active_file and self._cached_copy_lookup
+            and self._cached_copy_lookup.path == src_path then
+        local cached = self._cached_copy_lookup.result
+        if cached == false then return nil end
+        if type(cached) == "string" then
+            local attr = lfs.attributes(cached)
+            if attr and (attr.size or 0) > 0 then
+                return cached
+            end
+        end
+    end
 
     -- 1. Check if the original document settings remember the cached copy path
     if self.ui and self.ui.doc_settings then
@@ -642,7 +707,7 @@ function TypeFolio:_getCachedDialogueCopyPath(src_path)
         if type(recorded) == "string" and recorded ~= "" then
             local attr = lfs.attributes(recorded)
             if attr and (attr.size or 0) > 0 then
-                return recorded
+                return cacheResult(recorded)
             end
         end
     end
@@ -659,11 +724,7 @@ function TypeFolio:_getCachedDialogueCopyPath(src_path)
     if cand then
         local cand_attr = lfs.attributes(cand)
         if cand_attr and (cand_attr.size or 0) > 0 then
-            if self.ui and self.ui.doc_settings then
-                self.ui.doc_settings:saveSetting("typefolio_cached_copy", cand)
-                self.ui.doc_settings:flush()
-            end
-            return cand
+            return rememberPath(cand)
         end
     end
 
@@ -676,15 +737,11 @@ function TypeFolio:_getCachedDialogueCopyPath(src_path)
     if cand0 and cand0 ~= cand then
         local cand0_attr = lfs.attributes(cand0)
         if cand0_attr and (cand0_attr.size or 0) > 0 then
-            if self.ui and self.ui.doc_settings then
-                self.ui.doc_settings:saveSetting("typefolio_cached_copy", cand0)
-                self.ui.doc_settings:flush()
-            end
-            return cand0
+            return rememberPath(cand0)
         end
     end
 
-    -- 4. Check cache directory files matching filename stem or recorded typefolio_source_file
+    -- 4. Check cache directory files matching strict "<stem>_<8hex>.tf_dlg.epub" or recorded typefolio_source_file
     local files = EpubDialogueTagger.listCachedCopies(data_dir, lfs)
     if #files > 0 then
         local filename = src_path:match("([^/\\]+)$") or ""
@@ -693,18 +750,27 @@ function TypeFolio:_getCachedDialogueCopyPath(src_path)
             :gsub("[%c<>:\"/\\|%?%*]", "_")
             :gsub("%s+", "_")
         if stem ~= "" and #stem > 60 then stem = stem:sub(1, 60) end
+        local strict_pat = nil
+        if stem ~= "" then
+            local esc_stem = stem:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+            strict_pat = "^" .. esc_stem:lower() .. "_%x%x%x%x%x%x%x%x%.tf_dlg%.epub$"
+        end
 
         local ok_doc, DocSettings = pcall(require, "docsettings")
         for _, file_info in ipairs(files) do
             local matched = false
-            if stem ~= "" and file_info.name:sub(1, #stem) == stem then
+            if strict_pat and file_info.name:lower():match(strict_pat) then
                 matched = true
-            end
-            if ok_doc and DocSettings then
-                local ds = DocSettings:open(file_info.path)
-                if ds then
-                    local sf = ds:readSetting("typefolio_source_file")
-                    if sf == src_path then
+            elseif ok_doc and DocSettings then
+                local has_sdr = true
+                if type(DocSettings.getSidecarDir) == "function" then
+                    local ok_sdr, sdr_dir = pcall(DocSettings.getSidecarDir, DocSettings, file_info.path)
+                    has_sdr = ok_sdr and type(sdr_dir) == "string" and sdr_dir ~= ""
+                        and lfs.attributes(sdr_dir, "mode") == "directory"
+                end
+                if has_sdr then
+                    local ds = DocSettings:open(file_info.path)
+                    if ds and ds:readSetting("typefolio_source_file") == src_path then
                         matched = true
                     end
                 end
@@ -712,17 +778,13 @@ function TypeFolio:_getCachedDialogueCopyPath(src_path)
             if matched then
                 local f_attr = lfs.attributes(file_info.path)
                 if f_attr and (f_attr.size or 0) > 0 then
-                    if self.ui and self.ui.doc_settings then
-                        self.ui.doc_settings:saveSetting("typefolio_cached_copy", file_info.path)
-                        self.ui.doc_settings:flush()
-                    end
-                    return file_info.path
+                    return rememberPath(file_info.path)
                 end
             end
         end
     end
 
-    return nil
+    return cacheResult(nil)
 end
 
 function TypeFolio:_syncProgressToCopy(cached_path)
@@ -763,7 +825,7 @@ function TypeFolio:_syncDialogueCopyOnClose()
             end)
         end
     else
-        local cached_path = self:_getCachedDialogueCopyPath(doc_file)
+        local cached_path = self:_getCachedDialogueCopyPath(doc_file, { persist = false })
         if cached_path and lfs.attributes(cached_path) then
             pcall(function()
                 local dest_settings = DocSettings:open(cached_path)
@@ -933,6 +995,7 @@ function TypeFolio:_generateDialogueTaggedCopy(touchmenu_instance, opts)
     notify(T(tr("Tagged %1 dialogue runs across %2 chapters. Opening copy…"),
         tostring(stats.quotes_tagged or 0), tostring(stats.files_modified or 0)))
 
+    self._cached_copy_lookup = nil
     syncAndOpen(out_path)
 end
 
@@ -948,6 +1011,7 @@ function TypeFolio:_clearDialogueCache()
     local active_file = self.ui and self.ui.document and self.ui.document.file
     local removed, freed, skipped_active = EpubDialogueTagger.clearCache(
         DataStorage:getDataDir(), nil, active_file)
+    self._cached_copy_lookup = nil
     if self.ui and self.ui.doc_settings then
         self.ui.doc_settings:delSetting("typefolio_cached_copy")
         self.ui.doc_settings:delSetting("typefolio_auto_open_copy")
@@ -997,20 +1061,13 @@ function TypeFolio:_buildContext()
         deletePresetFile = deletePresetFile,
         uniquePresetName = uniquePresetName,
         tweakItems = function(options) return TweakMenus.tweakItems(ctx, options) end,
+        firstLineIndentItem = function() return TweakMenus.firstLineIndentItem(ctx) end,
+        textAlignItem = function() return TweakMenus.textAlignItem(ctx) end,
         hasDialogueClassMarkup = function()
             return self.book_context and self.book_context:hasDialogueClassMarkup() or false
         end,
         hasDialogueTagMarker = function()
-            if self._doc_has_tag_marker ~= nil then
-                return self._doc_has_tag_marker
-            end
-            local doc_file = self.ui and self.ui.document and self.ui.document.file
-            if type(doc_file) == "string" and doc_file:lower():match("%.epub$") then
-                self._doc_has_tag_marker = EpubDialogueTagger.hasTagMarker(doc_file)
-            else
-                self._doc_has_tag_marker = false
-            end
-            return self._doc_has_tag_marker
+            return self:_hasDocTagMarker()
         end,
         getBatchSettings = function()
             return G_reader_settings:readSetting(BATCH_SETTINGS_KEY)
@@ -1038,7 +1095,7 @@ function TypeFolio:_buildContext()
         end,
         canGenerateDialogueCopy = function() return self:_canGenerateDialogueCopy() end,
         hasExistingDialogueCopy = function()
-            return self:_getCachedDialogueCopyPath() ~= nil
+            return self:_getCachedDialogueCopyPath(nil, { persist = false }) ~= nil
         end,
         generateDialogueTaggedCopy = function(touchmenu_instance, opts)
             return self:_generateDialogueTaggedCopy(touchmenu_instance, opts)

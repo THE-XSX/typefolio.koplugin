@@ -23,9 +23,11 @@ CSSTemplates.tweak_defaults = {
     body_color = { font_color = "default", include_headings = false },
     dialogue_style = { tint = true, tint_level = "light", font_color = "default", bold = false, italic = false, font_family = "" },
     header_border = { border = "both", line_style = "solid", thickness = 1, centered = true,
-        include_centered = true },
+        include_centered = true, bold = false, title_size = "keep", title_spacing = "keep" },
     chapter_pagebreak = { include_centered = true },
     paragraph_spacing = { gap = 0.45 },
+    first_line_indent = { indent = "keep" },
+    text_align = { align = "keep" },
     blockquote_box = { bar = 5, tint = "light", italic = true },
     drop_caps = { scale = 2.1, bold = true },
 }
@@ -37,6 +39,10 @@ CSSTemplates.tweak_options = {
     line_style = { "solid", "dashed", "dotted" },
     border = { "both", "bottom", "top", "left", "none" },
     tint = { "none", "light", "medium" },
+    indent = { "keep", "none", "1em", "2em" },
+    align = { "keep", "left", "justify" },
+    title_size = { "keep", "1.0", "1.1", "1.2", "1.3", "1.4" },
+    title_spacing = { "keep", "compact", "normal", "airy" },
 }
 
 local TINT_COLORS = { none = nil, light = "#e0e0e0", medium = "#c8c8c8" }
@@ -209,9 +215,14 @@ CSSTemplates.layout_tweaks = {
         if centered == nil then centered = defaults.centered end
         local include_centered = params and params.include_centered
         if include_centered == nil then include_centered = defaults.include_centered end
+        local bold = params and params.bold
+        if bold == nil then bold = defaults.bold end
 
         local rule = string.format("%dpx %s #000000 !important;", thickness, style)
         local decls = {}
+        if bold then
+            table.insert(decls, "font-weight: bold !important;")
+        end
         if border == "left" then
             -- KOBO-inspired left vertical bar beside a flush-left chapter title
             table.insert(decls, "border-top: none !important;")
@@ -240,6 +251,22 @@ CSSTemplates.layout_tweaks = {
                 table.insert(decls, "margin: 18px auto !important;")
                 table.insert(decls, "width: 85% !important;")
             end
+        end
+
+        local title_size = params and params.title_size
+        if title_size == nil then title_size = defaults.title_size end
+        if title_size ~= "keep" then
+            table.insert(decls, string.format("font-size: %sem !important;", title_size))
+        end
+        local title_spacing = params and params.title_spacing
+        if title_spacing == nil then title_spacing = defaults.title_spacing end
+        local spacing_margins = {
+            compact = "0.2em 0 0.5em 0",
+            normal = "0.5em 0 0.8em 0",
+            airy = "0.8em 0 3.0em 0",
+        }
+        if spacing_margins[title_spacing] then
+            table.insert(decls, "margin: " .. spacing_margins[title_spacing] .. " !important;")
         end
 
         local css = string.format([[
@@ -292,6 +319,33 @@ CSSTemplates.layout_tweaks = {
             margin-bottom: 0 !important;
         }
     ]], gap)
+    end,
+
+    first_line_indent = function(params)
+        local defaults = CSSTemplates.tweak_defaults.first_line_indent
+        local indent = (params and params.indent) or defaults.indent or "keep"
+        -- "keep" is the no-op default: the book's own text-indent stays untouched.
+        if indent == "keep" then return "" end
+        if indent ~= "none" and indent ~= "1em" and indent ~= "2em" then return "" end
+        if indent == "none" then indent = "0" end
+        return string.format([[
+        /* 首行缩进：微信读书由 App 全局接管，这里用同一套语义覆盖书籍自带缩进 */
+        p {
+            text-indent: %s !important;
+        }
+    ]], indent)
+    end,
+
+    text_align = function(params)
+        local defaults = CSSTemplates.tweak_defaults.text_align
+        local align = (params and params.align) or defaults.align or "keep"
+        if align ~= "left" and align ~= "justify" then return "" end
+        return string.format([[
+        /* 正文对齐：Kobo 原生默认左对齐（右侧不强行拉平） */
+        p {
+            text-align: %s !important;
+        }
+    ]], align)
     end,
 
     drop_caps = function(params)
@@ -407,7 +461,7 @@ CSSTemplates.layout_tweaks = {
 }
 
 -- 内置全局平台风格预设 (Built-in global platform presets)
--- Calibrated from real device screenshots (WeRead, Kindle Native, KOBO Native).
+-- Calibrated from real device screenshots (WeRead, Fanqie, KOBO Native).
 -- Applying a global preset configures typography + margins + matching status bar;
 -- readers can still swap the status bar independently anytime under "Status bar".
 CSSTemplates.presets = {
@@ -418,11 +472,13 @@ CSSTemplates.presets = {
         dash_pattern = "normal",
         tweaks = {
             paragraph_spacing = true,
+            first_line_indent = true,
             header_border = true,
             chapter_pagebreak = true,
         },
         tweak_params = {
             paragraph_spacing = { gap = 0.40 },
+            first_line_indent = { indent = "none" },
             header_border = {
                 border = "bottom",
                 line_style = "solid",
@@ -442,7 +498,7 @@ CSSTemplates.presets = {
         },
         custom_header = {
             enabled = true,
-            preset = "custom",
+            preset = "wechat_reading",
             left = "chapter_title",
             center = "none",
             right = "none",
@@ -452,8 +508,8 @@ CSSTemplates.presets = {
         },
         custom_footer = {
             enabled = true,
-            preset = "custom",
-            left = "clock",
+            preset = "wechat_reading",
+            left = "none",
             center = "none",
             right = "page_progress",
             divider_style = "none",
@@ -461,32 +517,49 @@ CSSTemplates.presets = {
             hide_on_chapter_start = false,
         },
     },
-    kindle = {
+    fanqie = {
+        -- Calibrated from a Fanqie Novel screenshot: sans-serif, ~20 chars/line,
+        -- 1.8x line pitch, one clear blank-line gap between paragraphs, 2em indent,
+        -- bold flush-left chapter title with no rule, book title header and
+        -- compact page count / clock+battery footer.
         order = 2,
-        name = "Kindle Native Style",
+        name = "Fanqie Novel Style",
         underline = "none",
         dash_pattern = "normal",
         tweaks = {
             paragraph_spacing = true,
+            first_line_indent = true,
+            header_border = true,
             chapter_pagebreak = true,
         },
         tweak_params = {
-            paragraph_spacing = { gap = 0.60 },
+            paragraph_spacing = { gap = 1.00 },
+            first_line_indent = { indent = "2em" },
+            header_border = {
+                border = "none",
+                line_style = "solid",
+                thickness = 1,
+                centered = false,
+                include_centered = true,
+                bold = true,
+                title_size = "1.1",
+                title_spacing = "compact",
+            },
             chapter_pagebreak = { include_centered = true },
         },
         koreader_settings = {
-            copt_font_size = 21,
-            copt_line_spacing = 142,
-            copt_h_page_margins = { 12, 12 },
-            copt_t_page_margin = 26,
-            copt_b_page_margin = 26,
+            copt_font_size = 25,
+            copt_line_spacing = 180,
+            copt_h_page_margins = { 35, 35 },
+            copt_t_page_margin = 40,
+            copt_b_page_margin = 40,
             copt_sync_t_b_page_margins = 1,
         },
         custom_header = {
             enabled = true,
-            preset = "wechat_duokan",
-            left = "none",
-            center = "clock",
+            preset = "fanqie",
+            left = "book_title",
+            center = "none",
             right = "none",
             divider_style = "none",
             divider_position = "auto",
@@ -494,10 +567,10 @@ CSSTemplates.presets = {
         },
         custom_footer = {
             enabled = true,
-            preset = "wechat_duokan",
-            left = "time_left_book",
+            preset = "fanqie",
+            left = "page_progress_compact",
             center = "none",
-            right = "reading_percent",
+            right = "time_battery_icon",
             divider_style = "none",
             divider_position = "auto",
             hide_on_chapter_start = false,
@@ -509,38 +582,43 @@ CSSTemplates.presets = {
         underline = "none",
         dash_pattern = "normal",
         tweaks = {
-            paragraph_spacing = true,
+            first_line_indent = true,
+            text_align = true,
             header_border = true,
-            chapter_pagebreak = true,
         },
         tweak_params = {
-            paragraph_spacing = { gap = 0.85 },
+            first_line_indent = { indent = "2em" },
+            text_align = { align = "left" },
             header_border = {
-                border = "left",
+                border = "none",
                 line_style = "solid",
-                thickness = 3,
-                centered = false,
+                thickness = 1,
+                centered = true,
                 include_centered = true,
+                bold = true,
+                title_size = "1.4",
+                title_spacing = "airy",
             },
-            chapter_pagebreak = { include_centered = true },
         },
         koreader_settings = {
-            copt_font_size = 23,
-            copt_line_spacing = 148,
-            copt_h_page_margins = { 24, 24 },
-            copt_t_page_margin = 32,
-            copt_b_page_margin = 32,
+            font_face = "Noto Serif CJK SC",
+            copt_font_size = 21,
+            copt_line_spacing = 140,
+            copt_h_page_margins = { 30, 30 },
+            copt_t_page_margin = 40,
+            copt_b_page_margin = 40,
             copt_sync_t_b_page_margins = 1,
         },
         custom_header = {
             enabled = true,
             preset = "classic_folio",
             left = "none",
-            center = "chapter_title",
+            center = "chapter_page_progress_cn",
             right = "none",
             divider_style = "none",
             divider_position = "auto",
             hide_on_chapter_start = false,
+            page_number_title_line = false,
         },
         custom_footer = {
             enabled = true,

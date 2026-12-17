@@ -29,11 +29,12 @@ function Engine:apply(value, opts)
     local css_changed = css ~= self.last_css
     local painter_enabled = config.underline == "all_lines" and self.painter_available()
 
-    if opts.persist ~= false then self.persist(config) end
+    local persist = opts.persist ~= false
+    if persist then self.persist(config) end
     if type(self.apply_vertical) == "function" then
-        self.apply_vertical(config, { persist = opts.persist ~= false })
+        self.apply_vertical(config, { persist = persist })
     end
-    self.apply_css(css, css ~= "", css_changed)
+    self.apply_css(css, css ~= "", css_changed, persist)
     self.last_css = css
     self.apply_painter(painter_enabled, config)
     self.refresh()

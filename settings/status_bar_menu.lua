@@ -45,8 +45,12 @@ local SLOT_LABELS = {
     clock_12h = "Current time (12h e.g. 下午7:55)",
     battery = "Battery icon and percentage",
     time_battery = "Time · Battery icon and percentage",
+    time_battery_icon = "Time · Battery icon only",
     reading_percent = "Reading progress percentage (e.g. 1%)",
     page_progress = "Page progress (e.g. 42 / 319)",
+    page_progress_compact = "Compact page progress (e.g. 42/319)",
+    page_number = "Current page number (e.g. 7)",
+    chapter_page_progress_cn = "Chapter title · Chapter pages (e.g. 第一章 · 1 之 13)",
     progress_combo = "Progress · Page count (e.g. 42% · 45/320)",
     time_left_chapter = "Time left in chapter (e.g. 本章还剩：9分)",
     time_left_book = "Time left in book (e.g. 预计3时4分后读完)",
@@ -80,20 +84,30 @@ local PRESETS = {
         header = { enabled = true, left = "book_title", center = "chapter_title", right = "page_progress", divider_style = "none" },
         footer = { enabled = true, left = "none", center = "page_progress", right = "none", divider_style = "progress_bar" },
     },
-    wechat_duokan = {
-        name = "Kindle Native (Centered time · Time left · Percent)",
-        header = { enabled = true, left = "none", center = "clock", right = "none", divider_style = "none" },
-        footer = { enabled = true, left = "time_left_book", center = "none", right = "reading_percent", divider_style = "none" },
+    wechat_reading = {
+        name = "WeRead Style (Chapter · Pages)",
+        header = { enabled = true, left = "chapter_title", center = "none", right = "none", divider_style = "none", hide_on_chapter_start = true },
+        footer = { enabled = true, left = "none", center = "none", right = "page_progress", divider_style = "none" },
+    },
+    fanqie = {
+        name = "Fanqie Novel (Book title · Compact pages · Time/battery)",
+        header = { enabled = true, left = "book_title", center = "none", right = "none", divider_style = "none" },
+        footer = { enabled = true, left = "page_progress_compact", center = "none", right = "time_battery_icon", divider_style = "none" },
     },
     classic_folio = {
-        name = "Kobo Native (Centered chapter · Book and page · Progress bar)",
-        header = { enabled = true, left = "none", center = "chapter_title", right = "none", divider_style = "none" },
+        name = "Kobo Native (Chapter pages · Book and page · Progress bar)",
+        header = { enabled = true, left = "none", center = "chapter_page_progress_cn", right = "none", divider_style = "none", page_number_title_line = false },
         footer = { enabled = true, left = "none", center = "book_title_page_progress_cn", right = "none", divider_style = "progress_bar", divider_position = "below" },
     },
     kobo_split = {
         name = "Kobo Split (Book and chapter · Time and reading estimate)",
         header = { enabled = true, left = "book_title", center = "none", right = "chapter_title", divider_style = "none" },
         footer = { enabled = true, left = "clock", center = "none", right = "time_left_book", divider_style = "none" },
+    },
+    vertical_classic = {
+        name = "Vertical Classic (Right chapter · Left book and page)",
+        header = { enabled = true, left = "none", center = "chapter_title", right = "none", divider_style = "none" },
+        footer = { enabled = true, left = "none", center = "book_title_page_progress_cn", right = "none", divider_style = "none" },
     },
 }
 
@@ -130,6 +144,11 @@ local function barConfig(ctx, bar)
     return config[bar] or {}
 end
 
+local function isVertical(ctx)
+    local config = ctx.getReadonlyConfig and ctx.getReadonlyConfig(ctx.ui) or ctx.getConfig(ctx.ui)
+    return config and config.vertical_layout and config.vertical_layout.enabled == true
+end
+
 local function barDefault(bar, key)
     local defaults = DEFAULTS[bar] or {}
     return defaults[key]
@@ -162,6 +181,9 @@ function StatusBarMenu.applyPreset(ctx, bar, preset_id)
             target.divider_style = half.divider_style
             target.divider_position = half.divider_position or "auto"
             target.hide_on_chapter_start = (half.hide_on_chapter_start == true)
+            if target_bar == "custom_header" then
+                target.page_number_title_line = (half.page_number_title_line == true)
+            end
             if half.enabled ~= nil then
                 target.enabled = half.enabled
             end
@@ -346,6 +368,21 @@ function StatusBarMenu.items(ctx, bar, options)
     local T = ctx.T
     local on = function() return barOn(ctx, bar) end
     local cfg = function() return barConfig(ctx, bar) end
+    local vertical = isVertical(ctx)
+    local slot_labels = vertical and {
+        left = "Top slot",
+        center = "Center slot",
+        right = "Bottom slot",
+    } or {
+        left = "Left slot",
+        center = "Center slot",
+        right = "Right slot",
+    }
+    local toggle_label = vertical
+        and (bar == "custom_header" and "Custom right header" or "Custom left footer")
+        or spec.toggle_label
+    local offset_title = vertical and "Side margin offset" or spec.offset_title
+    local offset_label = vertical and "Side margin offset: %1 px" or spec.offset_label
 
     local advanced_items = {
         spinRow(ctx, {
@@ -398,12 +435,16 @@ function StatusBarMenu.items(ctx, bar, options)
         toggleRow(ctx, bar, "Hide on chapter start page", "hide_on_chapter_start", false),
         toggleRow(ctx, bar, "Align to page text margin", "margin_inset", true),
     }
+    if bar == "custom_header" then
+        table.insert(advanced_items, toggleRow(ctx, bar,
+            "Page number on chapter title line", "page_number_title_line", false))
+    end
 
     local items = {
         {
             text_func = function()
                 local status = on() and tr("Enabled") or tr("Disabled")
-                return T(tr("%1: %2"), tr(spec.toggle_label), status)
+                return T(tr("%1: %2"), tr(toggle_label), status)
             end,
             keep_menu_open = true,
             checked_func = on,
@@ -417,17 +458,17 @@ function StatusBarMenu.items(ctx, bar, options)
             separator = true,
         },
         {
-            text = tr("Left slot"),
+            text = tr(slot_labels.left),
             enabled_func = on,
             sub_item_table_func = function() return StatusBarMenu.slotItems(ctx, bar, "left") end,
         },
         {
-            text = tr("Center slot"),
+            text = tr(slot_labels.center),
             enabled_func = on,
             sub_item_table_func = function() return StatusBarMenu.slotItems(ctx, bar, "center") end,
         },
         {
-            text = tr("Right slot"),
+            text = tr(slot_labels.right),
             enabled_func = on,
             sub_item_table_func = function() return StatusBarMenu.slotItems(ctx, bar, "right") end,
             separator = true,
@@ -451,13 +492,13 @@ function StatusBarMenu.items(ctx, bar, options)
             set = function(value) setParam(ctx, bar, "font_size", value) end,
         }),
         spinRow(ctx, {
-            title = spec.offset_title,
+            title = offset_title,
             unit = "px",
             min = 0,
             max = Config.STATUS_OFFSET_MAX,
             default = barDefault(bar, spec.offset_key),
             text_func = function()
-                return T(tr(spec.offset_label),
+                return T(tr(offset_label),
                     tostring(cfg()[spec.offset_key] or barDefault(bar, spec.offset_key)))
             end,
             enabled_func = on,
@@ -504,7 +545,7 @@ function StatusBarMenu.combinedItems(ctx)
             separator = true,
         },
         {
-            text = tr("Custom top header"),
+            text = tr(isVertical(ctx) and "Custom right header" or "Custom top header"),
             keep_menu_open = true,
             checked_func = function() return barOn(ctx, "custom_header") end,
             checkmark_callback = function(touchmenu_instance)
@@ -515,7 +556,7 @@ function StatusBarMenu.combinedItems(ctx)
             end,
         },
         {
-            text = tr("Custom bottom footer"),
+            text = tr(isVertical(ctx) and "Custom left footer" or "Custom bottom footer"),
             keep_menu_open = true,
             checked_func = function() return barOn(ctx, "custom_footer") end,
             checkmark_callback = function(touchmenu_instance)

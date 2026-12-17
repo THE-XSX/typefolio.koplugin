@@ -39,6 +39,31 @@ local TINT_LABELS = {
 local TINT_LEVEL_LABELS = {
     light = "Light gray", medium = "Medium gray", strong = "Dark gray",
 }
+local INDENT_LABELS = {
+    keep = "Follow book",
+    none = "No indent",
+    ["1em"] = "One character",
+    ["2em"] = "Two characters",
+}
+local ALIGN_LABELS = {
+    keep = "Follow book",
+    left = "Left",
+    justify = "Justify",
+}
+local TITLE_SIZE_LABELS = {
+    keep = "Follow book",
+    ["1.0"] = "1.0em",
+    ["1.1"] = "1.1em",
+    ["1.2"] = "1.2em",
+    ["1.3"] = "1.3em",
+    ["1.4"] = "1.4em",
+}
+local TITLE_SPACING_LABELS = {
+    keep = "Follow book",
+    compact = "Compact",
+    normal = "Normal",
+    airy = "Airy",
+}
 local FONT_COLOR_LABELS = Config.FONT_COLOR_LABELS
 
 local GRAYSCALE_COLOR_IDS = { "black", "dark", "medium", "light" }
@@ -470,6 +495,76 @@ function TweakMenus.dialogueTintItems(ctx)
     return items
 end
 
+function TweakMenus.firstLineIndentItem(ctx)
+    local tr = ctx.tr
+    local T = ctx.T
+    local O = CSSTemplates.tweak_options
+    local current = function()
+        return getParam(ctx, "first_line_indent", "indent") or "keep"
+    end
+
+    local items = {}
+    for _, value in ipairs(O.indent) do
+        table.insert(items, {
+            text = tr(INDENT_LABELS[value] or value),
+            radio = true,
+            keep_menu_open = true,
+            checked_func = function() return current() == value end,
+            callback = function(touchmenu_instance)
+                local config = ctx.getConfig(ctx.ui)
+                config.tweak_params.first_line_indent = config.tweak_params.first_line_indent or {}
+                config.tweak_params.first_line_indent.indent = value
+                -- "Follow book" is the no-op state: keep the flag off so the CSS
+                -- template is skipped entirely instead of emitting an empty rule.
+                config.tweaks.first_line_indent = (value ~= "keep")
+                ctx.applyStyle(config)
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+        })
+    end
+
+    return {
+        text_func = function()
+            return T(tr("First-line indent: %1"), tr(INDENT_LABELS[current()] or current()))
+        end,
+        sub_item_table = items,
+    }
+end
+
+function TweakMenus.textAlignItem(ctx)
+    local tr = ctx.tr
+    local T = ctx.T
+    local O = CSSTemplates.tweak_options
+    local current = function()
+        return getParam(ctx, "text_align", "align") or "keep"
+    end
+
+    local items = {}
+    for _, value in ipairs(O.align) do
+        table.insert(items, {
+            text = tr(ALIGN_LABELS[value] or value),
+            radio = true,
+            keep_menu_open = true,
+            checked_func = function() return current() == value end,
+            callback = function(touchmenu_instance)
+                local config = ctx.getConfig(ctx.ui)
+                config.tweak_params.text_align = config.tweak_params.text_align or {}
+                config.tweak_params.text_align.align = value
+                config.tweaks.text_align = (value ~= "keep")
+                ctx.applyStyle(config)
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+        })
+    end
+
+    return {
+        text_func = function()
+            return T(tr("Text alignment: %1"), tr(ALIGN_LABELS[current()] or current()))
+        end,
+        sub_item_table = items,
+    }
+end
+
 function TweakMenus.tweakSubItems(ctx, key)
     local tr = ctx.tr
     local T = ctx.T
@@ -498,6 +593,15 @@ function TweakMenus.tweakSubItems(ctx, key)
                   extra_enabled = function() return getParam(ctx, key, "border") ~= "none" end }),
             paramToggle(ctx, key, "centered", "Center headers"),
             paramToggle(ctx, key, "include_centered", "Also style centered paragraphs"),
+            paramToggle(ctx, key, "bold", "Bold"),
+            { text = tr("Chapter title size"),
+              enabled_func = function() return readConfig(ctx).tweaks[key] == true end,
+              sub_item_table = paramRadio(ctx, key, "title_size", O.title_size,
+                  function(v) return tr(TITLE_SIZE_LABELS[v]) end) },
+            { text = tr("Chapter title spacing"),
+              enabled_func = function() return readConfig(ctx).tweaks[key] == true end,
+              sub_item_table = paramRadio(ctx, key, "title_spacing", O.title_spacing,
+                  function(v) return tr(TITLE_SPACING_LABELS[v]) end) },
         }
     elseif key == "blockquote_box" then
         return {
@@ -758,12 +862,22 @@ function TweakMenus.tweakSubItems(ctx, key)
     return nil
 end
 
+local HAS_SUBMENU = {
+    header_border = true,
+    blockquote_box = true,
+    body_color = true,
+    dialogue_style = true,
+    chapter_pagebreak = true,
+    paragraph_spacing = true,
+    drop_caps = true,
+}
+
 function TweakMenus.tweakItems(ctx, options)
     local tr = ctx.tr
     local items = {}
     for _, option in ipairs(options or {}) do
         local key = option.key
-        local sub_items = TweakMenus.tweakSubItems(ctx, key)
+        local has_sub = HAS_SUBMENU[key] == true
         local is_dialogue = key == "dialogue_style"
         local checked = is_dialogue
             and function() return TweakMenus.dialogueActive(ctx) end
@@ -782,9 +896,11 @@ function TweakMenus.tweakItems(ctx, options)
             text = tr(option.text),
             keep_menu_open = true,
             checked_func = checked,
-            checkmark_callback = sub_items and toggle or nil,
-            callback = not sub_items and toggle or nil,
-            sub_item_table = sub_items,
+            checkmark_callback = has_sub and toggle or nil,
+            callback = not has_sub and toggle or nil,
+            sub_item_table_func = has_sub and function()
+                return TweakMenus.tweakSubItems(ctx, key)
+            end or nil,
         })
     end
     return items

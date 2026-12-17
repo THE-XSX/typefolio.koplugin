@@ -64,8 +64,12 @@ function FooterPainter:paintTo(bb, x, y)
     end
     page_count = page_count or 1
 
+    local vertical = self.config and self.config.vertical_layout
+        and self.config.vertical_layout.enabled == true
     self.helper:paintBar(bb, {
-        position = "bottom",
+        position = vertical and "left" or "bottom",
+        side = vertical and "left" or nil,
+        role = "footer",
         config = cfg,
         ui = self.ui,
         book_context = self.context,

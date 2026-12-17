@@ -131,8 +131,12 @@ function KOReaderSettings.capture(ui)
     if not ui then return {} end
     local captured = {}
 
-    if ui.doc_settings and type(ui.doc_settings.settings) == "table" then
-        for k, v in pairs(ui.doc_settings.settings) do
+    local raw_settings = ui.doc_settings and (
+        (type(ui.doc_settings.data) == "table" and ui.doc_settings.data)
+        or (type(ui.doc_settings.settings) == "table" and ui.doc_settings.settings)
+    )
+    if raw_settings then
+        for k, v in pairs(raw_settings) do
             if k:sub(1, 5) == "copt_" or k:sub(1, 11) == "cre_header_"
                 or k == "font_name" or k == "font_family" or k == "font_face"
                 or k == "style_tweaks" or k == "page_overlap" or k == "show_overlap_enable"

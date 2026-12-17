@@ -121,6 +121,7 @@ function BookContext.new(opts)
     return setmetatable({
         ui = assert(opts.ui),
         screen_size = assert(opts.screen_size),
+        has_tag_marker = opts.has_tag_marker,
         vertical_enabled = false,
         cache = {},
     }, BookContext)
@@ -166,6 +167,14 @@ function BookContext:_chapter()
     local chapter = { title = "" }
     if toc then
         chapter.title = safeCall(function() return toc:getTocTitleByPage(page) end) or ""
+        -- The readers' header/footer presets can hide the bar on a chapter's first
+        -- page. ReaderToc knows the page each TOC entry starts on; the current page
+        -- is a chapter start when its entry's page equals this page.
+        local index = safeCall(function() return toc:getTocIndexByPage(page) end)
+        local item = index and toc.toc and toc.toc[index]
+        if item and item.page == page then
+            chapter.is_start = true
+        end
     end
     self.cache.chapter = chapter
     return chapter
@@ -436,7 +445,15 @@ function BookContext:hasDialogueClassMarkup(force_refresh)
             self.book_has_dialogue_class = true
             return true
         end
-        if file_path:lower():match("%.epub$") and EpubDialogueTagger.hasTagMarker(file_path) then
+        local has_marker = false
+        if file_path:lower():match("%.epub$") then
+            if type(self.has_tag_marker) == "function" then
+                has_marker = self.has_tag_marker(file_path) == true
+            else
+                has_marker = EpubDialogueTagger.hasTagMarker(file_path) == true
+            end
+        end
+        if has_marker then
             self.book_has_dialogue_class = true
             return true
         end

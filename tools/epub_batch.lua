@@ -280,8 +280,10 @@ local function syncSidecar(src_path, dest_path, lfs_mod)
         local src_ds = DocSettings:open(src_path)
         local dest_ds = DocSettings:open(dest_path)
         if not (src_ds and dest_ds) then return end
-        if type(src_ds.data) == "table" then
-            for k, v in pairs(src_ds.data) do
+        local src_data = (type(src_ds.data) == "table" and src_ds.data)
+            or (type(src_ds.settings) == "table" and src_ds.settings)
+        if src_data then
+            for k, v in pairs(src_data) do
                 if k ~= "typefolio_cached_copy" and k ~= "typefolio_auto_open_copy" then
                     dest_ds:saveSetting(k, v)
                 end

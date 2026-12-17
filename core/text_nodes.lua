@@ -84,4 +84,67 @@ function TextNodes.normalize(html)
     return (piece:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+-- Unicode CJK Compatibility Vertical Forms (U+FE10-U+FE4F) shared by VerticalEngine
+-- and the vertical-mode side status bars.
+TextNodes.VERTICAL_PUNCT = {
+    ["「"] = "﹁", ["」"] = "﹂",
+    ["『"] = "﹃", ["』"] = "﹄",
+    ["“"]  = "﹃", ["”"]  = "﹄",
+    ["‘"]  = "﹁", ["’"]  = "﹂",
+    ["（"] = "︵", ["）"] = "︶",
+    ["("]  = "︵", [")"]  = "︶",
+    ["《"] = "︽", ["》"] = "︾",
+    ["〈"] = "︿", ["〉"] = "﹀",
+    ["【"] = "︻", ["】"] = "︼",
+    ["〔"] = "︹", ["〕"] = "︺",
+    ["［"] = "﹇", ["］"] = "﹈",
+    ["["]  = "﹇", ["]"]  = "﹈",
+    ["｛"] = "︷", ["｝"] = "︸",
+    ["{"]  = "︷", ["}"]  = "︸",
+    ["—"]  = "︱", ["―"]  = "︱",
+    ["─"]  = "︱", ["━"]  = "︱",
+    ["…"]  = "︙",
+    ["～"] = "︴", ["~"]  = "︴",
+    ["·"]  = "·",
+}
+
+TextNodes.CORNER_PUNCT = {
+    ["，"] = true, ["。"] = true, ["、"] = true, ["；"] = true, ["："] = true,
+    ["？"] = true, ["！"] = true,
+    [","]  = true, ["."]  = true, [";"]  = true, [":"]  = true,
+    ["?"]  = true, ["!"]  = true,
+}
+
+function TextNodes.toVerticalChar(ch)
+    if type(ch) ~= "string" then return "", false end
+    return TextNodes.VERTICAL_PUNCT[ch] or ch, TextNodes.CORNER_PUNCT[ch] == true
+end
+
+-- Splits a UTF-8 string into { { char = s, byte_start = b0, byte_end = b1 }, ... }.
+function TextNodes.utf8Chars(text)
+    local out = {}
+    if type(text) ~= "string" or text == "" then return out end
+    local len = #text
+    local i = 1
+    while i <= len do
+        local b = text:byte(i)
+        local step = 1
+        if b >= 0xF0 then
+            step = 4
+        elseif b >= 0xE0 then
+            step = 3
+        elseif b >= 0xC0 then
+            step = 2
+        end
+        local j = math.min(len, i + step - 1)
+        out[#out + 1] = {
+            char = text:sub(i, j),
+            byte_start = i,
+            byte_end = j,
+        }
+        i = j + 1
+    end
+    return out
+end
+
 return TextNodes

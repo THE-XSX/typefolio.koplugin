@@ -7,14 +7,14 @@
 
 local item_path = debug.getinfo(1, "S").source:sub(2)
 local PLUGIN_ROOT = item_path:match("(.*[/\\]typefolio%.koplugin[/\\])") or item_path:match("(.*[/\\])") or "plugins/typefolio.koplugin/"
-local SETTINGS_ROOT = PLUGIN_ROOT .. "settings/"
-local HelpSettings = dofile(SETTINGS_ROOT .. "help.lua")
-local TextMarksSettings = dofile(SETTINGS_ROOT .. "text_marks.lua")
-local ChapterSettings = dofile(SETTINGS_ROOT .. "chapters.lua")
-local TextStylingSettings = dofile(SETTINGS_ROOT .. "text_styling.lua")
-local StatusBarMenu = dofile(SETTINGS_ROOT .. "status_bar_menu.lua")
-local PresetsSettings = dofile(SETTINGS_ROOT .. "presets.lua")
-local VerticalLayoutSettings = dofile(SETTINGS_ROOT .. "vertical_layout.lua")
+local ModuleLoader = dofile(PLUGIN_ROOT .. "core/module_loader.lua")
+local HelpSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/help.lua")
+local TextMarksSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/text_marks.lua")
+local ChapterSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/chapters.lua")
+local TextStylingSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/text_styling.lua")
+local StatusBarMenu = ModuleLoader.load(PLUGIN_ROOT, "settings/status_bar_menu.lua")
+local PresetsSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/presets.lua")
+local VerticalLayoutSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/vertical_layout.lua")
 
 local Settings = {
     Help = HelpSettings,

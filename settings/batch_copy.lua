@@ -181,6 +181,7 @@ function BatchCopySettings.runBatchWizard(ctx)
         ok_callback = function()
             local active_doc = ctx.ui and ctx.ui.document and ctx.ui.document.file or nil
             local progress_box = nil
+            local progress_hidden = false
             local runner = nil
 
             local function closeProgress()
@@ -191,6 +192,7 @@ function BatchCopySettings.runBatchWizard(ctx)
             end
 
             local function showProgress(idx, total, item)
+                if progress_hidden then return end
                 closeProgress()
                 local name = (item and item.name) or ""
                 progress_box = ConfirmBox:new{
@@ -201,6 +203,10 @@ function BatchCopySettings.runBatchWizard(ctx)
                     ok_callback = function()
                         if runner then runner.cancel() end
                         notify(tr("Cancelling after current book…"))
+                    end,
+                    cancel_callback = function()
+                        progress_hidden = true
+                        progress_box = nil
                     end,
                 }
                 UIManager:show(progress_box)

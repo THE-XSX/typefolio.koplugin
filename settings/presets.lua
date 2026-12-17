@@ -11,12 +11,63 @@ local item_path = debug.getinfo(1, "S").source:sub(2)
 local PLUGIN_ROOT = item_path:match("(.*[/\\]typefolio%.koplugin[/\\])") or item_path:match("(.*[/\\])settings[/\\]") or item_path:match("(.*[/\\])") or "plugins/typefolio.koplugin/"
 local ModuleLoader = dofile(PLUGIN_ROOT .. "core/module_loader.lua")
 local CSSTemplates = ModuleLoader.load(PLUGIN_ROOT, "css/css_templates.lua")
+local Config = ModuleLoader.load(PLUGIN_ROOT, "core/config.lua")
 local InputDialog = require("ui/widget/inputdialog")
-local PresetCodec = ModuleLoader.load(PLUGIN_ROOT, "css/preset_codec.lua")
 local UIManager = require("ui/uimanager")
 local ConfirmBox = require("ui/widget/confirmbox")
 
 local PresetsSettings = {}
+
+local VERTICAL_PRESET_LABELS = {
+    classic = "Vertical · Classic",
+}
+
+-- Vertical built-in presets are complete snapshots: typography, margins,
+-- colors, underline, vertical layout and side status bars all come from the
+-- preset itself rather than inheriting a horizontal style's leftovers.
+local function applyVerticalPreset(config, spec)
+    local defaults = Config.defaults()
+    config.underline = spec.underline or defaults.underline
+    config.line_thickness = spec.line_thickness or defaults.line_thickness
+    config.dash_pattern = spec.dash_pattern or defaults.dash_pattern
+    config.underline_mode = spec.underline_mode or defaults.underline_mode
+    config.underline_extent = spec.underline_extent or defaults.underline_extent
+    config.underline_gap = spec.underline_gap or defaults.underline_gap
+    config.underline_position = spec.underline_position or defaults.underline_position
+    config.skip_headings = spec.skip_headings ~= nil and spec.skip_headings or defaults.skip_headings
+    config.skip_blockquotes = spec.skip_blockquotes ~= nil and spec.skip_blockquotes or defaults.skip_blockquotes
+    config.tweaks = {}
+    for tweak, enabled in pairs(spec.tweaks or {}) do
+        config.tweaks[tweak] = enabled
+    end
+    config.tweak_params = {}
+    for tweak, params in pairs(spec.tweak_params or {}) do
+        config.tweak_params[tweak] = Config.clone(params)
+    end
+    for _, bar in ipairs({ "custom_header", "custom_footer" }) do
+        local base = Config.clone(defaults[bar] or {})
+        local spec_bar = spec[bar]
+        if type(spec_bar) == "table" then
+            for key, value in pairs(spec_bar) do
+                base[key] = Config.clone(value)
+            end
+        end
+        config[bar] = base
+    end
+    config.koreader_settings = {}
+    if type(spec.koreader_settings) == "table" then
+        for key, value in pairs(spec.koreader_settings) do
+            config.koreader_settings[key] = Config.clone(value)
+        end
+    end
+    config.vertical_layout = Config.clone(defaults.vertical_layout or {})
+    if type(spec.vertical_layout) == "table" then
+        for key, value in pairs(spec.vertical_layout) do
+            config.vertical_layout[key] = Config.clone(value)
+        end
+    end
+    config.vertical_layout.enabled = true
+end
 
 local function presetSummary(ctx, bundle, current)
     local tr = ctx.tr
@@ -183,7 +234,8 @@ function PresetsSettings.customPresetItems(ctx)
                     callback = function()
                         local name = dialog:getInputText()
                         if not name or name == "" then return end
-                        if presets[name] then
+                        local latest_presets = getCustomPresets()
+                        if latest_presets[name] then
                             notify(tr("Name already in use"))
                             return
                         end
@@ -191,6 +243,16 @@ function PresetsSettings.customPresetItems(ctx)
                         UIManager:close(dialog)
                         notify(T(tr("Saved preset: %1"), name))
                         if touchmenu_instance then
+                            if type(touchmenu_instance.item_table) == "table" then
+                                local tbl = touchmenu_instance.item_table
+                                for idx = #tbl, 1, -1 do
+                                    tbl[idx] = nil
+                                end
+                                local fresh = PresetsSettings.customPresetItems(ctx)
+                                for idx, row in ipairs(fresh) do
+                                    tbl[idx] = row
+                                end
+                            end
                             touchmenu_instance:updateItems()
                         end
                     end,
@@ -370,6 +432,29 @@ function PresetsSettings.items(ctx)
         return a < b
     end)
     local items = {}
+    -- Vertical direction presets live with the global presets as complete
+    -- first-class styles: each carries its own typography, margins, colors,
+    -- vertical layout and side status bars instead of inheriting a horizontal preset.
+    for _, name in ipairs(Config.VERTICAL_PRESET_ORDER) do
+        local spec = Config.VERTICAL_PRESETS[name]
+        local label = VERTICAL_PRESET_LABELS[name] or name
+        if spec then
+            table.insert(items, {
+                text = T(tr("Preset: %1"), tr(label)),
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local config = getConfig(ui)
+                    applyVerticalPreset(config, spec)
+                    applyStyle(config)
+                    notify(T(tr("Applied preset: %1"), tr(label)))
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            })
+        end
+    end
+    if #items > 0 then
+        items[#items].separator = true
+    end
     for _, key in ipairs(keys) do
         local preset = CSSTemplates.presets[key]
         table.insert(items, {
@@ -396,14 +481,16 @@ function PresetsSettings.items(ctx)
                         end
                     end
                 end
+                local defaults = Config.defaults()
                 for _, bar in ipairs({ "custom_header", "custom_footer" }) do
+                    local base = Config.clone(defaults[bar] or {})
                     local spec = preset[bar]
                     if type(spec) == "table" then
-                        config[bar] = config[bar] or {}
                         for sk, sv in pairs(spec) do
-                            config[bar][sk] = sv
+                            base[sk] = sv
                         end
                     end
+                    config[bar] = base
                 end
                 config.koreader_settings = {}
                 if type(preset.koreader_settings) == "table" then
@@ -417,6 +504,10 @@ function PresetsSettings.items(ctx)
                         end
                     end
                 end
+                -- The built-in platform presets are horizontal styles; applying
+                -- one should visibly return the book to horizontal reading.
+                config.vertical_layout = config.vertical_layout or {}
+                config.vertical_layout.enabled = false
                 applyStyle(config)
                 notify(T(tr("Applied preset: %1"), tr(preset.name)))
                 if touchmenu_instance then touchmenu_instance:updateItems() end
@@ -450,6 +541,10 @@ function PresetsSettings.items(ctx)
             config.underline = "none"
             config.line_thickness = "1.5px"
             config.dash_pattern = "normal"
+            config.underline_mode = "every_line"
+            config.underline_extent = "text"
+            config.underline_gap = 0
+            config.underline_position = "auto"
             config.tweaks = {}
             config.tweak_params = {}
             config.vertical_layout = Config.defaults().vertical_layout

@@ -8,9 +8,26 @@
 -- settings/text_marks.lua
 -- Ruled lines & underlines settings: toggle, stroke pattern, thickness, skip rules
 local InputDialog = require("ui/widget/inputdialog")
+local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 
 local TextMarksSettings = {}
+
+local UNDERLINE_MODE_LABELS = {
+    every_line = "Every line",
+    single = "Single line per page",
+}
+local UNDERLINE_EXTENT_LABELS = {
+    text = "Follow text",
+    full = "Full line",
+}
+local UNDERLINE_POSITION_LABELS = {
+    auto = "Auto (follow layout)",
+    bottom = "Below / bottom",
+    top = "Above / top",
+    left = "Left",
+    right = "Right",
+}
 
 function TextMarksSettings.thicknessDialog(ctx, touchmenu_instance)
     local tr = ctx.tr
@@ -138,6 +155,28 @@ function TextMarksSettings.items(ctx)
     local ui = ctx.ui
     local isOn = function() return readConfig(ui).underline == "all_lines" end
 
+    local function enumItems(key, values, labels, default)
+        local items = {}
+        for _, value in ipairs(values) do
+            table.insert(items, {
+                text = tr(labels[value] or value),
+                keep_menu_open = true,
+                radio = true,
+                enabled_func = isOn,
+                checked_func = function()
+                    return (readConfig(ui)[key] or default) == value
+                end,
+                callback = function(touchmenu_instance)
+                    local config = getConfig(ui)
+                    config[key] = value
+                    applyStyle(config)
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            })
+        end
+        return items
+    end
+
     return {
         {
             text_func = function()
@@ -155,6 +194,39 @@ function TextMarksSettings.items(ctx)
             separator = true,
         },
         {
+            text_func = function()
+                local mode = readConfig(ui).underline_mode or "every_line"
+                return T(tr("%1: %2"), tr("Line mode"),
+                    tr(UNDERLINE_MODE_LABELS[mode] or mode))
+            end,
+            enabled_func = isOn,
+            sub_item_table = enumItems("underline_mode", { "every_line", "single" },
+                UNDERLINE_MODE_LABELS, "every_line"),
+        },
+        {
+            text_func = function()
+                local extent = readConfig(ui).underline_extent or "text"
+                return T(tr("%1: %2"), tr("Line length"),
+                    tr(UNDERLINE_EXTENT_LABELS[extent] or extent))
+            end,
+            enabled_func = function()
+                return isOn() and (readConfig(ui).underline_mode or "every_line") ~= "single"
+            end,
+            sub_item_table = enumItems("underline_extent", { "text", "full" },
+                UNDERLINE_EXTENT_LABELS, "text"),
+        },
+        {
+            text_func = function()
+                local position = readConfig(ui).underline_position or "auto"
+                return T(tr("%1: %2"), tr("Line position"),
+                    tr(UNDERLINE_POSITION_LABELS[position] or position))
+            end,
+            enabled_func = isOn,
+            sub_item_table = enumItems("underline_position",
+                { "auto", "bottom", "top", "left", "right" },
+                UNDERLINE_POSITION_LABELS, "auto"),
+        },
+        {
             text = tr("Stroke style"),
             enabled_func = isOn,
             sub_item_table_func = function() return TextMarksSettings.strokeItems(ctx) end,
@@ -163,6 +235,34 @@ function TextMarksSettings.items(ctx)
             text = tr("Line thickness"),
             enabled_func = isOn,
             sub_item_table_func = function() return TextMarksSettings.thicknessItems(ctx) end,
+        },
+        {
+            text_func = function()
+                local gap = tonumber(readConfig(ui).underline_gap) or 0
+                return T(tr("%1: %2"), tr("Distance from text"), tostring(gap) .. "px")
+            end,
+            keep_menu_open = true,
+            enabled_func = isOn,
+            callback = function(touchmenu_instance)
+                local value = tonumber(readConfig(ui).underline_gap) or 0
+                UIManager:show(SpinWidget:new{
+                    title_text = tr("Distance from text"),
+                    value = value,
+                    value_min = 0,
+                    value_max = 40,
+                    value_step = 1,
+                    value_hold_step = 2,
+                    unit = "px",
+                    default_value = 0,
+                    ok_always_enabled = true,
+                    callback = function(spin)
+                        local config = getConfig(ui)
+                        config.underline_gap = spin.value
+                        applyStyle(config)
+                        if touchmenu_instance then touchmenu_instance:updateItems() end
+                    end,
+                })
+            end,
             separator = true,
         },
         {

@@ -66,8 +66,12 @@ function HeaderPainter:paintTo(bb, x, y)
     end
     page_count = page_count or 1
 
+    local vertical = self.config and self.config.vertical_layout
+        and self.config.vertical_layout.enabled == true
     self.helper:paintBar(bb, {
-        position = "top",
+        position = vertical and "right" or "top",
+        side = vertical and "right" or nil,
+        role = "header",
         config = cfg,
         ui = self.ui,
         book_context = self.context,

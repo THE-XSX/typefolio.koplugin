@@ -32,6 +32,10 @@ local TextWidget = require("ui/widget/textwidget")
 local Screen = Device.screen
 local ModuleLoader = dofile(PLUGIN_ROOT .. "core/module_loader.lua")
 local Config = ModuleLoader.load(PLUGIN_ROOT, "core/config.lua")
+local TextNodes = ModuleLoader.load(PLUGIN_ROOT, "core/text_nodes.lua")
+
+local rendertext_ok, RenderText = pcall(require, "ui/rendertext")
+if not rendertext_ok then RenderText = nil end
 
 local StatusBarHelper = {}
 StatusBarHelper.__index = StatusBarHelper
@@ -361,10 +365,41 @@ local SLOT_RESOLVERS = {
             StatusBarHelper.getBatteryInfo(ctx.ui).text)
     end,
 
+    time_battery_icon = function(ctx)
+        return string.format("%s %s",
+            StatusBarHelper.formatClock(false, ctx),
+            StatusBarHelper.getBatteryInfo(ctx.ui).symbol)
+    end,
+
     reading_percent = function(ctx) return string.format("%d%%", ctx.percent) end,
 
     page_progress = function(ctx)
         return string.format("%d / %d", ctx.page_num, ctx.total_pages)
+    end,
+
+    page_progress_compact = function(ctx)
+        return string.format("%d/%d", ctx.page_num, ctx.total_pages)
+    end,
+
+    page_number = function(ctx)
+        return tostring(ctx.page_num)
+    end,
+
+    chapter_page_progress_cn = function(ctx)
+        local page = ctx.page_num
+        local toc = ctx.ui and ctx.ui.toc
+        if not toc then return "" end
+        local title = safeCall(function() return toc:getTocTitleByPage(page) end) or ""
+        local done = safeCall(function() return toc:getChapterPagesDone(page) end)
+        local total = safeCall(function() return toc:getChapterPageCount(page) end)
+        if type(done) ~= "number" or type(total) ~= "number" or total < 1 then
+            return title ~= "" and title or tostring(page)
+        end
+        local current = math.max(1, math.min(done + 1, total))
+        if title == "" then
+            return string.format("%d 之 %d", current, total)
+        end
+        return string.format("%s · %d 之 %d", title, current, total)
     end,
 
     progress_combo = function(ctx)
@@ -518,13 +553,192 @@ function StatusBarHelper.paintDivider(bb, divider_type, x, y, width, thickness, 
     })
 end
 
--- Shared layout for both bars. opts.position is "top" or "bottom"; everything else
--- comes from the normalized custom_header / custom_footer config table.
+-- Vertical-mode side bars ----------------------------------------------------
+-- In vertical typesetting the running header moves to the right page edge and
+-- the footer to the left edge. Text is drawn upright top-to-bottom, reusing the
+-- same slot/divider vocabularies as the horizontal bars; the first configured
+-- slot ("left") anchors at the top of the edge, "center" centers, "right"
+-- anchors at the bottom (or they split the edge evenly when several are active).
+
+local function paintVerticalDots(bb, x, y, height, gap, dot_h, dot_w)
+    dot_w = dot_w or dot_h
+    for py = y, y + height - dot_h, gap do
+        bb:paintRect(x, py, dot_w, dot_h, Blitbuffer.COLOR_BLACK)
+    end
+end
+
+local function paintVerticalDivider(bb, style, x, y, height, thickness, progress, chapter_ticks)
+    if style == "none" or not height or height <= 0 then return end
+    thickness = math.max(1, thickness or 1)
+    if style == "solid" then
+        bb:paintRect(x, y, thickness, height, Blitbuffer.COLOR_BLACK)
+    elseif style == "dashed" then
+        local dash_len = Screen:scaleBySize(6)
+        local gap_len = Screen:scaleBySize(4)
+        local cur_y = y
+        local bottom = y + height
+        while cur_y < bottom do
+            local draw_len = math.min(dash_len, bottom - cur_y)
+            bb:paintRect(x, cur_y, thickness, draw_len, Blitbuffer.COLOR_BLACK)
+            cur_y = cur_y + dash_len + gap_len
+        end
+    elseif style == "dots_small" then
+        local dot = math.max(1, math.min(thickness, Screen:scaleBySize(2)))
+        paintVerticalDots(bb, x + math.floor((thickness - dot) / 2), y, height,
+            Screen:scaleBySize(4), dot, dot)
+    elseif style == "progress_bar" then
+        local bar_w = math.max(1, thickness)
+        paintVerticalDots(bb, x, y, height, Screen:scaleBySize(3), 1, bar_w)
+        local pct = math.max(0, math.min(1, progress or 0))
+        local active_h = math.floor(height * pct)
+        if active_h > 0 then
+            bb:paintRect(x, y, bar_w, active_h, Blitbuffer.COLOR_BLACK)
+        end
+        if type(chapter_ticks) == "table" and #chapter_ticks > 0 then
+            local tick_extra = Screen:scaleBySize(3)
+            for _, tick_pct in ipairs(chapter_ticks) do
+                if tick_pct > 0.01 and tick_pct < 0.99 then
+                    local tick_y = y + math.floor(height * tick_pct)
+                    bb:paintRect(x - 1, tick_y, bar_w + tick_extra, 1, Blitbuffer.COLOR_BLACK)
+                end
+            end
+        end
+    end
+end
+
+function StatusBarHelper:paintVerticalBar(bb, opts)
+    local cfg = opts.config or {}
+    local ui = opts.ui
+    local page_num = opts.page_num or 1
+    local page_count = math.max(1, opts.page_count or 1)
+    local side = (opts.side == "left") and "left" or "right"
+    local role = (opts.role == "footer") and "footer" or "header"
+    if not RenderText then return end
+
+    local font_size = cfg.font_size or (role == "footer" and 12 or 13)
+    local face = Font:getFace("cfont", font_size)
+    if not face then return end
+    local metrics = Config.statusBarSideMetrics({
+        enabled = true,
+        font_size = font_size,
+        top_offset = cfg.top_offset,
+        bottom_offset = cfg.bottom_offset,
+        divider_style = cfg.divider_style,
+        divider_position = cfg.divider_position,
+        divider_thickness = cfg.divider_thickness,
+        padding_top = cfg.padding_top,
+        padding_bottom = cfg.padding_bottom,
+    }, role, function(value) return Screen:scaleBySize(value) end)
+    if not metrics then return end
+
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local col_x
+    if side == "left" then
+        col_x = metrics.offset
+    else
+        col_x = screen_w - metrics.offset - metrics.col_w
+    end
+
+    local ctx = {
+        ui = ui,
+        page_num = page_num,
+        total_pages = page_count,
+        book_context = opts.book_context,
+        custom_text = cfg.custom_text or "",
+        tr = opts.tr,
+        lang = opts.lang,
+    }
+    local texts = {
+        left = StatusBarHelper.resolveSlotText(cfg.left, ctx),
+        center = StatusBarHelper.resolveSlotText(cfg.center, ctx),
+        right = StatusBarHelper.resolveSlotText(cfg.right, ctx),
+    }
+    local bold = cfg.font_bold == true
+    local edge_pad = Screen:scaleBySize(cfg.margin_inset and 16 or 12)
+    local span_top = edge_pad
+    local span_bottom = screen_h - edge_pad
+    local span_h = math.max(metrics.char_step, span_bottom - span_top)
+
+    local active = {}
+    for _, key in ipairs({ "left", "center", "right" }) do
+        if texts[key] ~= "" then active[#active + 1] = key end
+    end
+
+    local baseline_offset = math.floor((metrics.char_step + metrics.face_px * 0.72) / 2)
+    pcall(function()
+        for idx, key in ipairs(active) do
+            local region_top = span_top + math.floor((idx - 1) * span_h / #active)
+            local region_bottom = (idx == #active) and span_bottom
+                or (span_top + math.floor(idx * span_h / #active))
+            local region_h = math.max(metrics.char_step, region_bottom - region_top)
+            local chars = TextNodes.utf8Chars(texts[key])
+            local max_chars = math.max(1, math.floor(region_h / metrics.char_step))
+            if #chars > max_chars then
+                if max_chars <= 1 then
+                    chars = { { char = "…" } }
+                else
+                    local cut = {}
+                    for i = 1, max_chars - 1 do cut[i] = chars[i] end
+                    cut[max_chars] = { char = "…" }
+                    chars = cut
+                end
+            end
+            local text_h = #chars * metrics.char_step
+            local y
+            if key == "left" then
+                y = region_top
+            elseif key == "right" then
+                y = region_bottom - text_h
+            else
+                y = region_top + math.max(0, math.floor((region_h - text_h) / 2))
+            end
+            for i, entry in ipairs(chars) do
+                local display_ch, is_corner = TextNodes.toVerticalChar(entry.char)
+                local size = RenderText:sizeUtf8Text(0, metrics.col_w * 2, face, display_ch, false, bold)
+                local gw = (type(size) == "table" and type(size.x) == "number") and size.x or metrics.col_w
+                local draw_x = col_x + math.floor((metrics.col_w - gw) / 2)
+                local draw_y = y + (i - 1) * metrics.char_step + baseline_offset
+                if is_corner then
+                    draw_x = col_x + math.floor(metrics.col_w * 0.36)
+                    draw_y = math.floor(draw_y - metrics.char_step * 0.26)
+                end
+                RenderText:renderUtf8Text(bb, draw_x, draw_y, face, display_ch, false, bold, Blitbuffer.COLOR_BLACK)
+            end
+        end
+
+        local divider_style = StatusBarHelper.canonicalDivider(cfg.divider_style or "none")
+        if divider_style ~= "none" then
+            local thickness = math.max(1, Screen:scaleBySize(cfg.divider_thickness or 1))
+            local gap = Screen:scaleBySize(((role == "footer") and cfg.padding_top or cfg.padding_bottom) or 6)
+            local outer_side = (role == "header" and cfg.divider_position == "above")
+                or (role == "footer" and cfg.divider_position == "below")
+            local divider_x
+            if side == "right" then
+                divider_x = outer_side and (col_x + metrics.col_w + gap) or (col_x - gap - thickness)
+            else
+                divider_x = outer_side and (col_x - gap - thickness) or (col_x + metrics.col_w + gap)
+            end
+            local chapter_ticks = nil
+            if divider_style == "progress_bar" and cfg.chapter_ticks ~= false then
+                chapter_ticks = self:getChapterTicks(ui, page_count)
+            end
+            paintVerticalDivider(bb, divider_style, divider_x, span_top, span_h, thickness,
+                page_num / page_count, chapter_ticks)
+        end
+    end)
+end
+
+-- Shared layout for both bars. opts.position is "top" or "bottom" (or opts.side
+-- is "left"/"right" in vertical typesetting); everything else comes from the
+-- normalized custom_header / custom_footer config table.
 --
 -- Per page turn this costs: 3 TextWidget builds (one per non-empty slot, each
 -- truncating natively), 3 paintTo blits, and one divider pass. No intermediate
 -- buffers are allocated.
 function StatusBarHelper:paintBar(bb, opts)
+    if opts.side == "left" or opts.side == "right" then
+        return self:paintVerticalBar(bb, opts)
+    end
     local cfg = opts.config or {}
     local ui = opts.ui
     local page_num = opts.page_num or 1
@@ -688,9 +902,21 @@ function StatusBarHelper:paintBar(bb, opts)
     local left_x = h_margin
     local right_x = h_margin + usable_w - right_max_w
 
+    -- Optional: place a right-slot value (for example the page number) on the
+    -- chapter-title line instead of the running-header line on chapter starts.
+    local right_y = text_y
+    if opts.position == "top" and cfg.page_number_title_line then
+        local snapshot = safeCall(function()
+            return opts.book_context and opts.book_context:snapshot({ chapter = true })
+        end)
+        if snapshot and snapshot.chapter and snapshot.chapter.is_start then
+            right_y = text_y + Screen:scaleBySize(50)
+        end
+    end
+
     paintSlot("left", left_text, left_x, text_y, left_max_w, "left")
     paintSlot("center", center_text, center_x, text_y, center_max_w, "center")
-    paintSlot("right", right_text, right_x, text_y, right_max_w, "right")
+    paintSlot("right", right_text, right_x, right_y, right_max_w, "right")
 
     local divider_style = StatusBarHelper.canonicalDivider(cfg.divider_style or "none")
     if divider_style ~= "none" then

@@ -13,6 +13,7 @@ function ChapterSettings.items(ctx)
     return ctx.tweakItems({
         { key = "header_border", text = "Chapter title" },
         { key = "chapter_pagebreak", text = "Chapter page break" },
+        { key = "drop_caps", text = "Drop caps" },
     })
 end
 
