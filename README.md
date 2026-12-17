@@ -201,7 +201,7 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 
 ## 更新记录 / Changelog
 
-### 2026-12-17（未发布 / unreleased）
+### 2026-12-17 (v3.7.0)
 
 - **新增自动检测更新与 `gh-proxy.com` 加速下载**：
   - 新增 `tools/updater.lua` 与 `settings/updater_menu.lua`，并在阅读器「文笺 → 插件更新」及文件管理器「工具 → 文笺：插件更新」挂载入口。
