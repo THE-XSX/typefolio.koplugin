@@ -15,6 +15,7 @@ local TextStylingSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/text_stylin
 local StatusBarMenu = ModuleLoader.load(PLUGIN_ROOT, "settings/status_bar_menu.lua")
 local PresetsSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/presets.lua")
 local VerticalLayoutSettings = ModuleLoader.load(PLUGIN_ROOT, "settings/vertical_layout.lua")
+local UpdaterMenu = ModuleLoader.load(PLUGIN_ROOT, "settings/updater_menu.lua")
 
 local Settings = {
     Help = HelpSettings,
@@ -23,6 +24,7 @@ local Settings = {
     TextStyling = TextStylingSettings,
     Presets = PresetsSettings,
     VerticalLayout = VerticalLayoutSettings,
+    Updater = UpdaterMenu,
 }
 
 function Settings.menuItems(ctx)
@@ -47,6 +49,11 @@ function Settings.menuItems(ctx)
     table.insert(items, {
         text = tr("Help / user guide"),
         sub_item_table_func = function() return HelpSettings.subItems(ctx) end,
+        separator = true,
+    })
+    table.insert(items, {
+        text = tr("Plugin updates"),
+        sub_item_table_func = function() return UpdaterMenu.items(ctx) end,
         separator = true,
     })
     table.insert(items, {

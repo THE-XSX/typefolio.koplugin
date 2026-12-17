@@ -28,6 +28,8 @@ local PresetCodec = ModuleLoader.load(PLUGIN_ROOT, "css/preset_codec.lua")
 local Settings = ModuleLoader.load(PLUGIN_ROOT, "settings/init.lua")
 local TweakMenus = ModuleLoader.load(PLUGIN_ROOT, "settings/tweak_menus.lua")
 local BatchCopySettings = ModuleLoader.load(PLUGIN_ROOT, "settings/batch_copy.lua")
+local Updater = ModuleLoader.load(PLUGIN_ROOT, "tools/updater.lua")
+local UpdaterMenu = ModuleLoader.load(PLUGIN_ROOT, "settings/updater_menu.lua")
 local I18n = ModuleLoader.load(PLUGIN_ROOT, "i18n/i18n.lua")
 local tr = I18n.new(PLUGIN_ROOT, { language_setting = "typefolio_language" })
 local PLUGIN_VERSION = (dofile(PLUGIN_ROOT .. "_meta.lua") or {}).version or "0.0.0"
@@ -53,6 +55,7 @@ local DEFAULT_NEW_BOOK_PRESET_KEY = "typefolio_default_new_book_preset"
 local PRESET_FOLDER_NAME = "typefolio_presets"
 local PREVIEW_ON_CHANGE_KEY = "typefolio_preview_on_change"
 local BATCH_SETTINGS_KEY = "typefolio_batch_settings"
+local UPDATER_SETTINGS_KEY = "typefolio_updater"
 
 local DIALOGUE_SYNC_KEYS = {
     "bookmark",
@@ -78,6 +81,15 @@ end
 
 local function setPreviewOnChangeEnabled(enabled)
     G_reader_settings:saveSetting(PREVIEW_ON_CHANGE_KEY, enabled and true or false)
+end
+
+local function getUpdaterSettings()
+    return G_reader_settings:readSetting(UPDATER_SETTINGS_KEY)
+end
+
+local function saveUpdaterSettings(val)
+    G_reader_settings:saveSetting(UPDATER_SETTINGS_KEY, val)
+    G_reader_settings:flush()
 end
 
 local function saveCssToStyleTweaks(css)
@@ -398,15 +410,30 @@ function TypeFolio:_initEngine()
     })
 end
 
+function TypeFolio:_scheduleAutoUpdateCheck()
+    if rawget(_G, "_typefolio_auto_update_checked") then return end
+    _G._typefolio_auto_update_checked = true
+    if not Updater.shouldAutoCheck(getUpdaterSettings(), os.time()) then
+        return
+    end
+    UIManager:scheduleIn(3, function()
+        pcall(function()
+            UpdaterMenu.runCheck(self:_buildContext(), { manual = false })
+        end)
+    end)
+end
+
 function TypeFolio:init()
     if self:_isFileManager() then
         self.ui.menu:registerToMainMenu(self)
+        self:_scheduleAutoUpdateCheck()
         return
     end
     self:_initEngine()
     self:_initMenuPreview()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    self:_scheduleAutoUpdateCheck()
 end
 
 function TypeFolio:_initMenuPreview()
@@ -1035,6 +1062,11 @@ function TypeFolio:_buildContext()
         Screen = Screen,
         Device = Device,
         Config = Config,
+        plugin_version = PLUGIN_VERSION,
+        plugin_root = PLUGIN_ROOT,
+        data_dir = DataStorage:getDataDir(),
+        getUpdaterSettings = getUpdaterSettings,
+        saveUpdaterSettings = saveUpdaterSettings,
         getConfig = function(ui) return getConfig(ui) end,
         getReadonlyConfig = function(ui) return self:_getReadonlyConfig(ui) end,
         applyStyle = function(config, opts)
@@ -1140,6 +1172,13 @@ function TypeFolio:addToMainMenu(menu_items)
             text = tr("Type Folio: Batch dialogue EPUBs"),
             callback = function()
                 self:onShowBatchMenu()
+            end,
+        }
+        menu_items.typefolio_update = {
+            sorting_hint = "tools",
+            text = tr("Type Folio: Plugin updates"),
+            sub_item_table_func = function()
+                return UpdaterMenu.items(self:_buildContext())
             end,
         }
         return

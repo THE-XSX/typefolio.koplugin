@@ -34,13 +34,14 @@
 
 ### 精简主菜单结构
 
-顶层菜单收敛为 5 项，高频功能触手可及：
+顶层菜单收敛为 6 项，高频功能触手可及：
 
 1. **排版预设**：4 套内置全局预设——3 套横排真机实拍校准风格（**微信读书风格**、**番茄小说风格**、**KOBO 原生风格**）与 1 套独立一级竖排预设（**竖排 · 仿古刻本**），以及自定义预设管理（含「新书默认预设 ★」与 `.typefolio.json` 导入/导出）和「恢复默认排版」。竖排预设拥有完整的字体、字号、行距、边距、配色、竖排引擎参数与左右侧状态栏，不继承当前横排预设的残留设置；选择任意横排风格会自动退出竖排。
 2. **正文与章节**：按「阅读方向 → 正文排版 → 信笺线 → 对话/引用 → 章节」分组。集中管理**竖排排版（仿古刻本一键预设，段落连续排版或每段另起一列、首行缩进、列距、字距、章题样式、界行与单/双边版框，以及划线触控与从右向左翻页）**、**正文字体颜色**（正文与对话各自独立选色，支持护眼彩色预设与自定义 `#RRGGBB`）、段落间距、**首行缩进**（跟随书籍 / 不缩进 / 一字 / 两字）、**正文对齐**（跟随书籍 / 左对齐 / 两端对齐）、信笺线与下划线（左栏勾选一键开关 + 实线/短虚线/密点/粗细调整）、对话样式（对话字体 + 对话独立色彩 + 无损标注副本 + 自动打开副本）、引用块装饰，以及 **章节**子菜单（标题装饰 / 章节分页 / 首字下沉）。
 3. **状态栏**：独立管理页眉与页脚。横排时显示在顶部/底部，开启竖排后自动移到页面**右侧（页眉）/左侧（页脚）**并改为自上而下的正立竖排文字，正文版心会自动为其预留左右边距。支持勾选框快捷开关、8 组平台/设备/竖排状态栏局部预设（单独替换状态栏而不影响正文排版），以及 19 种三插槽内容、5 种分割线/进度条与原生状态栏禁用防误触。
 4. **使用指南**：内置概览与渲染说明、手势与预设说明。
-5. **改动后预览页面**（默认开）：每次修改设置后自动临时收起菜单预览页面效果，轻触任意位置即原样回到当前子菜单。
+5. **插件更新**（文件管理器工具菜单亦提供「文笺：插件更新」）：支持启动后每 24 小时已联网静默检查 GitHub Releases 新版本与手动立即检查，**优先通过 `https://gh-proxy.com/` 加速代理下载发布包**（支持自定义加速代理地址，代理失败时自动回退至 GitHub 直连），并在暂存校验通过、带备份回滚保护地原位更新后提示重启 KOReader。
+6. **改动后预览页面**（默认开）：每次修改设置后自动临时收起菜单预览页面效果，轻触任意位置即原样回到当前子菜单。
 
 ### 内置全局排版预设（真机实拍校准）
 
@@ -113,6 +114,7 @@
 | `typefolio_saved_native_footer_mode` | G_reader_settings（全局） | 开启自定义页脚时记忆的 KOReader 原生底部状态栏模式，关闭时对称恢复 |
 | `typefolio_disable_native_status_bar` | G_reader_settings（全局） | 禁用系统状态栏并开启系统的「锁定状态栏」防误触开关 |
 | `typefolio_batch_settings` | G_reader_settings（全局） | 批量处理目录、输出模式（导出 / 覆盖备份）与命名规则记忆配置 |
+| `typefolio_updater` | G_reader_settings（全局） | 自动检查更新开关、`gh-proxy.com` 加速代理开关与自定义地址、检查时间戳及跳过版本 |
 | `typefolio_language` | G_reader_settings（预留） | 语言覆盖（`en` / `zh_CN`），默认跟随系统 |
 
 ### 扩展开发规范
@@ -150,7 +152,8 @@ The showcase above illustrates a typical combination of Type Folio's core capabi
 2. **Body & chapters** — grouped as **reading direction → body typography → ruled lines → dialogue/quotes → chapters**. Includes **Vertical typesetting** (built-in upright vertical engine—no 90° rotation or special fonts needed—with touch/highlight/underline adaptation, independent paragraph flow/indent/column & character spacing, two clearly named heading styles, column rules / frames with adjustable line thickness, and automatic right/left side status bars), **Body font color** (independent from dialogue, with grayscale + 10 curated reading colors + custom `#RRGGBB`), **Paragraph spacing** (`0.00–1.50 em`), **First-line indent** (Follow book / No indent / One character / Two characters), **Text alignment** (Follow book / Left / Justify), **Ruled lines & underlines** (quick checkmark toggle, solid/dashed/dotted strokes, 1.0–2.5px & custom px, skip headings/blockquotes), **Dialogue** (dedicated dialogue font + independent font color & custom hex + background tint + bold/italic + non-destructive `.tf_dlg.epub` copy + batch folder tagging), **Blockquote**, and a **Chapters** submenu (heading borders, bold, chapter page breaks, and drop caps).
 3. **Status bar** — 8 curated status-bar layout presets (including a vertical side-bar layout; swap bars without disturbing body typography), quick checkmark toggles for **Custom top header** & **Custom bottom footer** (right header / left footer in vertical mode), **Disable system status bar** (hide native status bar and lock it to prevent accidental taps), 19 slot contents across Left/Center/Right (top/center/bottom along side bars), and 5 clean dividers (None / Solid / Dashed / Small dots / Progress bar).
 4. **Help / user guide** — overview & rendering notes, gestures & presets guide.
-5. **Preview page after each change** — default on: steps the menu aside after every change so the page is visible, and any touch or key returns to the exact submenu, tab, and page.
+5. **Plugin updates** (also available under File Manager → Tools → **Type Folio: Plugin updates**) — checks GitHub Releases automatically once every 24 hours when already online (or on demand), accelerates API and `.zip` release downloads via `https://gh-proxy.com/` (customizable proxy URL with automatic direct-GitHub fallback), validates staged packages before installing with backup/rollback, and prompts to restart KOReader.
+6. **Preview page after each change** — default on: steps the menu aside after every change so the page is visible, and any touch or key returns to the exact submenu, tab, and page.
 
 ### Dual-Path Rendering
 
@@ -168,6 +171,7 @@ Type Folio uses two fast, non-overlapping paths: **Vertical typesetting** and **
 | `typefolio_saved_native_footer_mode` | global | Remembers native footer mode when toggling custom footer |
 | `typefolio_disable_native_status_bar` | global | Disables native status bar and locks it against accidental edge taps |
 | `typefolio_batch_settings` | global | Remembers batch processing directories, output mode, and naming preferences |
+| `typefolio_updater` | global | Auto update check toggle, `gh-proxy.com` acceleration toggle/URL, last check timestamp, and skipped version |
 | `typefolio_language` | global (optional) | `en` / `zh_CN` override |
 
 ### Known Limitation
@@ -196,6 +200,14 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 ---
 
 ## 更新记录 / Changelog
+
+### 2026-12-17（未发布 / unreleased）
+
+- **新增自动检测更新与 `gh-proxy.com` 加速下载**：
+  - 新增 `tools/updater.lua` 与 `settings/updater_menu.lua`，并在阅读器「文笺 → 插件更新」及文件管理器「工具 → 文笺：插件更新」挂载入口。
+  - 支持启动后每 24 小时在设备已联网时静默检查 GitHub Releases（`THE-XSX/typefolio.koplugin`），亦支持手动立即检查并展示更新日志、版本号、下载渠道与跳过此版本选项。
+  - 默认启用 `https://gh-proxy.com/` 对 GitHub Release API 与 `.zip` 安装包下载进行加速（支持自定义加速代理地址，代理请求或校验失败时自动回退至 GitHub 直连）。
+  - 下载后通过 `ffi/archiver` 解压至暂存目录并预检 `_meta.lua` 与 `main.lua`，再以备份与回滚机制原位覆盖插件文件并提示重启 KOReader。
 
 ### 2026-12-15（未发布 / unreleased）
 
