@@ -208,6 +208,8 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
   - 支持启动后每 24 小时在设备已联网时静默检查 GitHub Releases（`THE-XSX/typefolio.koplugin`），亦支持手动立即检查并展示更新日志、版本号、下载渠道与跳过此版本选项。
   - 默认启用 `https://gh-proxy.com/` 对 GitHub Release API 与 `.zip` 安装包下载进行加速（支持自定义加速代理地址，代理请求或校验失败时自动回退至 GitHub 直连）。
   - 下载后通过 `ffi/archiver` 解压至暂存目录并预检 `_meta.lua` 与 `main.lua`，再以备份与回滚机制原位覆盖插件文件并提示重启 KOReader。
+- **兼容月读（Moon）的对话副本原书关系声明（PR #2 by `@AnkioTomas`）**：
+  - 在生成单本缓存对话副本（`main.lua`）与批量导出副本（`tools/epub_batch.lua`）时，在副本同目录写出/更新 `meta.json`（`editions` 数组记录 `origin` 与 `file` 映射），并自动清理失效副本记录与保护已有非同格式文件。
 
 ### 2026-12-15（未发布 / unreleased）
 

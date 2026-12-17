@@ -694,19 +694,28 @@ local function pathExists(path, lfs_mod)
     return false
 end
 
--- Declares `file` as a derived edition of `origin` for readers that track book
--- identity by path (e.g. Moon / 月读). Entries live in <dir of file>/meta.json as
--- { editions = { { origin = ..., file = ... }, ... } }, matched by exact `file`.
--- Best effort: a failure here must never break copy generation.
-function EpubDialogueTagger.registerEdition(origin, file, lfs_mod)
+local function loadJsonCodec()
+    local ok, mod = pcall(require, "rapidjson")
+    if ok and type(mod) == "table" and type(mod.decode) == "function" and type(mod.encode) == "function" then
+        return mod
+    end
+    ok, mod = pcall(require, "json")
+    if ok and type(mod) == "table" and type(mod.decode) == "function" and type(mod.encode) == "function" then
+        return mod
+    end
+    return nil
+end
+
+local function registerEditionInner(origin, file, lfs_mod)
     if type(origin) ~= "string" or origin == "" or type(file) ~= "string" or file == "" then
         return false
     end
-    local ok_json, json = pcall(require, "json")
-    if not ok_json then return false end
+    local json = loadJsonCodec()
+    if not json then return false end
     local dir = file:match("^(.*)[/\\][^/\\]+$") or "."
     local meta_path = dir .. "/meta.json"
 
+    local meta_obj = {}
     local editions = {}
     local f = io.open(meta_path, "rb")
     if f then
@@ -717,9 +726,12 @@ function EpubDialogueTagger.registerEdition(origin, file, lfs_mod)
             return false -- someone else's file; do not overwrite
         end
         if type(meta.editions) == "table" then
+            meta_obj = meta
             editions = meta.editions
         elseif meta.file ~= nil or meta.origin ~= nil then
             return false -- single-edition layout owned by another tool
+        else
+            meta_obj = meta
         end
     end
 
@@ -730,13 +742,44 @@ function EpubDialogueTagger.registerEdition(origin, file, lfs_mod)
         end
     end
     kept[#kept + 1] = { origin = origin, file = file }
+    meta_obj.editions = kept
+
+    local enc_ok, encoded = pcall(json.encode, meta_obj)
+    if not enc_ok or type(encoded) ~= "string" then
+        return false
+    end
 
     local tmp = meta_path .. ".tmp"
     local out = io.open(tmp, "wb")
     if not out then return false end
-    out:write(json.encode({ editions = kept }))
+    local write_ok = out:write(encoded)
     out:close()
-    return os.rename(tmp, meta_path) == true
+    if not write_ok then
+        os.remove(tmp)
+        return false
+    end
+
+    if os.rename(tmp, meta_path) == true then
+        return true
+    end
+    -- Windows / non-POSIX filesystems cannot rename over an existing file.
+    if pathExists(tmp, lfs_mod) then
+        os.remove(meta_path)
+        if os.rename(tmp, meta_path) == true then
+            return true
+        end
+        os.remove(tmp)
+    end
+    return false
+end
+
+-- Declares `file` as a derived edition of `origin` for readers that track book
+-- identity by path (e.g. Moon / 月读). Entries live in <dir of file>/meta.json as
+-- { editions = { { origin = ..., file = ... }, ... } }, matched by exact `file`.
+-- Best effort: a failure here must never break copy generation.
+function EpubDialogueTagger.registerEdition(origin, file, lfs_mod)
+    local ok, res = pcall(registerEditionInner, origin, file, lfs_mod)
+    return ok and res == true
 end
 
 function EpubDialogueTagger.uniqueDestPath(dest_dir, filename, lfs_mod)
