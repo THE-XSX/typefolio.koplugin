@@ -249,6 +249,7 @@ return {
         -- Dialogue font & cached tagged EPUB copy
         ["Follow body font"] = "跟随正文字体",
         ["Dialogue styling"] = "对话样式",
+        ["Dialogue font"] = "对话字体",
         ["Dialogue font: %1"] = "对话字体：%1",
         ["Font color: %1"] = "字体颜色：%1",
         ["Default"] = "默认",

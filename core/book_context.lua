@@ -276,6 +276,7 @@ function BookContext:textForBox(box)
     local text = result.text
         :gsub("\194\173", "") -- soft hyphen
         :gsub("\239\187\191", "") -- BOM
+        :gsub("\194\160", " ") -- non-breaking space
         :gsub("%s+", " ")
         :gsub("^%s+", "")
         :gsub("%s+$", "")

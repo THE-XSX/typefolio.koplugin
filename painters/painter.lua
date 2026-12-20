@@ -71,62 +71,9 @@ end
 
 local function cleanLineText(raw)
     if type(raw) ~= "string" then return "" end
-    local cleaned = raw:gsub("\194\173", ""):gsub("\239\187\191", "")
-    cleaned = cleaned:gsub("^%s+", ""):gsub("%s+$", "")
+    local cleaned = raw:gsub("\194\173", ""):gsub("\239\187\191", ""):gsub("\194\160", " ")
+    cleaned = cleaned:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
     return cleaned
-end
-
-local function mergeRanges(ranges)
-    if #ranges <= 1 then return ranges end
-    table.sort(ranges, function(a, b)
-        return a.s == b.s and a.e < b.e or a.s < b.s
-    end)
-    local merged = { { s = ranges[1].s, e = ranges[1].e } }
-    for i = 2, #ranges do
-        local cur = ranges[i]
-        local prev = merged[#merged]
-        if cur.s <= prev.e + 1 then
-            if cur.e > prev.e then prev.e = cur.e end
-        else
-            merged[#merged + 1] = { s = cur.s, e = cur.e }
-        end
-    end
-    return merged
-end
-
-local function findDialogueRanges(block_text, spans)
-    local ranges = {}
-    local search_from = 1
-    for _, inner in ipairs(spans) do
-        local f, l = block_text:find(inner, search_from, true)
-        if not f and search_from > 1 then
-            f, l = block_text:find(inner, 1, true)
-        end
-        if not f then
-            -- Fallback: try matching with spaces collapsed inside inner and block_text
-            local compact_inner = inner:gsub("%s+", "")
-            if compact_inner ~= "" and compact_inner ~= inner then
-                local compact_block, map_orig = {}, {}
-                for i = 1, #block_text do
-                    local b = block_text:byte(i)
-                    if b ~= 32 and b ~= 9 and b ~= 10 and b ~= 13 then
-                        compact_block[#compact_block + 1] = block_text:sub(i, i)
-                        map_orig[#map_orig + 1] = i
-                    end
-                end
-                local cb = table.concat(compact_block)
-                local cf, cl = cb:find(compact_inner, 1, true)
-                if cf and cl and map_orig[cf] and map_orig[cl] then
-                    f, l = map_orig[cf], map_orig[cl]
-                end
-            end
-        end
-        if f and l then
-            ranges[#ranges + 1] = { s = f, e = l }
-            search_from = l + 1
-        end
-    end
-    return mergeRanges(ranges)
 end
 
 local Painter = WidgetContainer:extend{
@@ -175,26 +122,27 @@ function Painter:getDialogueTintRects()
         local raw_lines = self.context:_rawLines() or {}
         if #raw_lines == 0 then return {} end
 
-        -- Group consecutive horizontal lines by their containing block element so
-        -- dialogue spans that wrap across line breaks match seamlessly.
+        -- Group horizontal lines by their containing block element so multi-line
+        -- dialogue spans match seamlessly even across wraps or narrow trailing lines.
         local groups = {}
-        local cur_group, cur_key
+        local groups_by_key = {}
         for _, box in ipairs(raw_lines) do
-            if box.w >= box.h then
+            if box.w > 0 and box.h > 0 then
                 local raw_text, pos0 = self.context:textForBox(box)
                 local line_text = cleanLineText(raw_text)
                 if line_text ~= "" and type(pos0) == "string" and pos0 ~= "" then
                     local bpath = TextNodes.blockPath(pos0) or pos0:match("^(.*)%.%d+$") or pos0
-                    if not cur_group or bpath ~= cur_key then
-                        cur_group = {
+                    local group = groups_by_key[bpath]
+                    if not group then
+                        group = {
                             bpath = bpath,
                             pos0 = pos0,
                             lines = {},
                         }
-                        cur_key = bpath
-                        groups[#groups + 1] = cur_group
+                        groups_by_key[bpath] = group
+                        groups[#groups + 1] = group
                     end
-                    cur_group.lines[#cur_group.lines + 1] = {
+                    group.lines[#group.lines + 1] = {
                         box = box,
                         text = line_text,
                     }
@@ -223,69 +171,86 @@ function Painter:getDialogueTintRects()
             local html = self.context:_getBlockHTML(group.pos0)
             local spans = html and TextNodes.extractDialogueSpans(html) or {}
             if #spans > 0 then
-                local parts = {}
-                local line_bounds = {}
-                local cursor = 1
-                for i, entry in ipairs(group.lines) do
-                    if i > 1 then
-                        local prev_text = group.lines[i - 1].text
-                        local prev_b = prev_text:byte(#prev_text)
-                        local cur_b = entry.text:byte(1)
-                        if isAsciiByte(prev_b) and isAsciiByte(cur_b) then
-                            parts[#parts + 1] = " "
-                            cursor = cursor + 1
-                        end
+                if TextNodes.isWholeBlockDialogue(html, spans) then
+                    -- Entire paragraph is dialogue (zero narration outside <span>):
+                    -- tint every line box directly without relying on fragile multi-line
+                    -- text reconstruction from getTextFromPositions.
+                    for _, entry in ipairs(group.lines) do
+                        local box = entry.box
+                        local bar_h = math.max(1, math.floor(box.h * ratio + 0.5))
+                        local bar_y = math.floor(box.y + (box.h - bar_h) / 2 + 0.5)
+                        out[#out + 1] = {
+                            x = math.floor(box.x),
+                            y = bar_y,
+                            w = math.max(1, math.floor(box.w)),
+                            h = bar_h,
+                        }
                     end
-                    local b0 = cursor
-                    local b1 = cursor + #entry.text - 1
-                    line_bounds[i] = { s = b0, e = b1 }
-                    parts[#parts + 1] = entry.text
-                    cursor = b1 + 1
-                end
-                local block_text = table.concat(parts)
-                local ranges = findDialogueRanges(block_text, spans)
-
-                for _, r in ipairs(ranges) do
+                else
+                    local parts = {}
+                    local line_bounds = {}
+                    local cursor = 1
                     for i, entry in ipairs(group.lines) do
-                        local lb = line_bounds[i]
-                        local ov_s = math.max(r.s, lb.s)
-                        local ov_e = math.min(r.e, lb.e)
-                        if ov_s <= ov_e then
-                            local box = entry.box
-                            local local_s = ov_s - lb.s + 1
-                            local local_e = ov_e - lb.s + 1
-                            local rx, rw
-                            if local_s == 1 and local_e == #entry.text then
-                                rx = box.x
-                                rw = box.w
-                            else
-                                local pre = entry.text:sub(1, local_s - 1)
-                                local mid = entry.text:sub(local_s, local_e)
-                                local post = entry.text:sub(local_e + 1)
-                                local w_pre = measureTextWidth(RenderText, body_face, pre, box.w, false)
-                                local w_mid = measureTextWidth(RenderText, dlg_face, mid, box.w, self.dlg_bold)
-                                local w_post = measureTextWidth(RenderText, body_face, post, box.w, false)
-                                local total_w = w_pre + w_mid + w_post
-                                if total_w > 0 then
-                                    local scale = box.w / total_w
-                                    rx = math.floor(box.x + w_pre * scale - pad_x + 0.5)
-                                    local rx_end = math.floor(box.x + (w_pre + w_mid) * scale + pad_x + 0.5)
-                                    if rx < box.x then rx = box.x end
-                                    if rx_end > box.x + box.w then rx_end = box.x + box.w end
-                                    rw = math.max(1, rx_end - rx)
-                                else
+                        if i > 1 then
+                            local prev_text = group.lines[i - 1].text
+                            local prev_b = prev_text:byte(#prev_text)
+                            local cur_b = entry.text:byte(1)
+                            if isAsciiByte(prev_b) and isAsciiByte(cur_b) then
+                                parts[#parts + 1] = " "
+                                cursor = cursor + 1
+                            end
+                        end
+                        local b0 = cursor
+                        local b1 = cursor + #entry.text - 1
+                        line_bounds[i] = { s = b0, e = b1 }
+                        parts[#parts + 1] = entry.text
+                        cursor = b1 + 1
+                    end
+                    local block_text = table.concat(parts)
+                    local ranges = TextNodes.matchDialogueRanges(block_text, spans)
+
+                    for _, r in ipairs(ranges) do
+                        for i, entry in ipairs(group.lines) do
+                            local lb = line_bounds[i]
+                            local ov_s = math.max(r.s, lb.s)
+                            local ov_e = math.min(r.e, lb.e)
+                            if ov_s <= ov_e then
+                                local box = entry.box
+                                local local_s = ov_s - lb.s + 1
+                                local local_e = ov_e - lb.s + 1
+                                local rx, rw
+                                if local_s == 1 and local_e == #entry.text then
                                     rx = box.x
                                     rw = box.w
+                                else
+                                    local pre = entry.text:sub(1, local_s - 1)
+                                    local mid = entry.text:sub(local_s, local_e)
+                                    local post = entry.text:sub(local_e + 1)
+                                    local w_pre = measureTextWidth(RenderText, body_face, pre, box.w, false)
+                                    local w_mid = measureTextWidth(RenderText, dlg_face, mid, box.w, self.dlg_bold)
+                                    local w_post = measureTextWidth(RenderText, body_face, post, box.w, false)
+                                    local total_w = w_pre + w_mid + w_post
+                                    if total_w > 0 then
+                                        local scale = box.w / total_w
+                                        rx = math.floor(box.x + w_pre * scale - pad_x + 0.5)
+                                        local rx_end = math.floor(box.x + (w_pre + w_mid) * scale + pad_x + 0.5)
+                                        if rx < box.x then rx = box.x end
+                                        if rx_end > box.x + box.w then rx_end = box.x + box.w end
+                                        rw = math.max(1, rx_end - rx)
+                                    else
+                                        rx = box.x
+                                        rw = box.w
+                                    end
                                 end
+                                local bar_h = math.max(1, math.floor(box.h * ratio + 0.5))
+                                local bar_y = math.floor(box.y + (box.h - bar_h) / 2 + 0.5)
+                                out[#out + 1] = {
+                                    x = math.floor(rx),
+                                    y = bar_y,
+                                    w = math.max(1, math.floor(rw)),
+                                    h = bar_h,
+                                }
                             end
-                            local bar_h = math.max(1, math.floor(box.h * ratio + 0.5))
-                            local bar_y = math.floor(box.y + (box.h - bar_h) / 2 + 0.5)
-                            out[#out + 1] = {
-                                x = math.floor(rx),
-                                y = bar_y,
-                                w = math.max(1, math.floor(rw)),
-                                h = bar_h,
-                            }
                         end
                     end
                 end

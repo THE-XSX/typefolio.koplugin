@@ -19,6 +19,7 @@ local CSSTemplates = ModuleLoader.load(PLUGIN_ROOT, "css/css_templates.lua")
 local Config = ModuleLoader.load(PLUGIN_ROOT, "core/config.lua")
 local EpubDialogueTagger = ModuleLoader.load(PLUGIN_ROOT, "tools/epub_dialogue_tagger.lua")
 local BatchCopySettings = ModuleLoader.load(PLUGIN_ROOT, "settings/batch_copy.lua")
+local FontPickerDialog = ModuleLoader.load(PLUGIN_ROOT, "settings/font_picker_dialog.lua")
 
 local ConfirmBox = require("ui/widget/confirmbox")
 local InputDialog = require("ui/widget/inputdialog")
@@ -544,7 +545,7 @@ function TweakMenus.fontColorItems(ctx, tweak_key, opts)
     return items
 end
 
-function TweakMenus.dialogueFontItems(ctx)
+local function buildDialogueFontModel(ctx)
     local tr = ctx.tr
     local T = ctx.T
     local currentFont = function()
@@ -574,19 +575,6 @@ function TweakMenus.dialogueFontItems(ctx)
             })
         end
     end
-
-    local items = {
-        {
-            text = tr("Follow body font"),
-            radio = true,
-            keep_menu_open = true,
-            checked_func = function() return currentFont() == "" end,
-            callback = function(touchmenu_instance)
-                selectFont("", touchmenu_instance)
-            end,
-            separator = true,
-        },
-    }
 
     local faces = listAvailableFontFaces(ctx)
     local ok_cre, cre = pcall(require, "libs/libkoreader-cre")
@@ -619,31 +607,119 @@ function TweakMenus.dialogueFontItems(ctx)
     local active = currentFont()
     local active_listed = (active == "")
     for _, entry in ipairs(entries) do
+        if entry.face == active then
+            active_listed = true
+            break
+        end
+    end
+
+    local saved_entry = nil
+    if not active_listed and active ~= "" then
+        local active_label = resolveFontDisplayName(active, ctx, cre, FontList, langs)
+        saved_entry = {
+            face = active,
+            label = T(tr("%1 (saved)"), active_label),
+        }
+    end
+
+    return {
+        currentFont = currentFont,
+        selectFont = selectFont,
+        entries = entries,
+        active = active,
+        saved_entry = saved_entry,
+    }
+end
+
+function TweakMenus.openDialogueFontPicker(ctx, touchmenu_instance)
+    local tr = ctx.tr
+    local model = buildDialogueFontModel(ctx)
+
+    local picker_items = {
+        {
+            face = "",
+            label = tr("Follow body font"),
+            use_own_font = false,
+            is_selected = (model.active == ""),
+            separator = true,
+        },
+    }
+    if model.saved_entry then
+        table.insert(picker_items, {
+            face = model.saved_entry.face,
+            label = model.saved_entry.label,
+            use_own_font = false,
+            is_selected = true,
+        })
+    end
+    for _, entry in ipairs(model.entries) do
+        table.insert(picker_items, {
+            face = entry.face,
+            label = entry.label,
+            use_own_font = true,
+            is_selected = (model.active == entry.face),
+        })
+    end
+    if #model.entries == 0 then
+        table.insert(picker_items, {
+            face = "",
+            label = tr("No additional fonts detected"),
+            use_own_font = false,
+            enabled = false,
+        })
+    end
+
+    local dialog = FontPickerDialog:new{
+        title = tr("Dialogue font"),
+        items = picker_items,
+        on_select = function(selected)
+            model.selectFont(selected.face, touchmenu_instance)
+        end,
+    }
+    UIManager:show(dialog)
+end
+
+function TweakMenus.dialogueFontItems(ctx)
+    local tr = ctx.tr
+    local model = buildDialogueFontModel(ctx)
+
+    local items = {
+        {
+            text = tr("Follow body font"),
+            radio = true,
+            keep_menu_open = true,
+            checked_func = function() return model.currentFont() == "" end,
+            callback = function(touchmenu_instance)
+                model.selectFont("", touchmenu_instance)
+            end,
+            separator = true,
+        },
+    }
+    for _, entry in ipairs(model.entries) do
         local face = entry.face
-        if face == active then active_listed = true end
         table.insert(items, {
             text = entry.label,
             radio = true,
             keep_menu_open = true,
-            checked_func = function() return currentFont() == face end,
+            checked_func = function() return model.currentFont() == face end,
             callback = function(touchmenu_instance)
-                selectFont(face, touchmenu_instance)
+                model.selectFont(face, touchmenu_instance)
             end,
         })
     end
-    if not active_listed and active ~= "" then
-        local active_label = resolveFontDisplayName(active, ctx, cre, FontList, langs)
+    if model.saved_entry then
+        local saved_face = model.saved_entry.face
         table.insert(items, 2, {
-            text = T(tr("%1 (saved)"), active_label),
+            text = model.saved_entry.label,
             radio = true,
             keep_menu_open = true,
-            checked_func = function() return currentFont() == active end,
+            checked_func = function() return model.currentFont() == saved_face end,
             callback = function(touchmenu_instance)
-                selectFont(active, touchmenu_instance)
+                model.selectFont(saved_face, touchmenu_instance)
             end,
         })
     end
-    if #entries == 0 then
+    if #model.entries == 0 then
         table.insert(items, {
             text = tr("No additional fonts detected"),
             enabled = false,
@@ -992,8 +1068,11 @@ function TweakMenus.tweakSubItems(ctx, key)
                 local label = font ~= "" and resolveFontDisplayName(font, ctx) or tr("Follow body font")
                 return T(tr("Dialogue font: %1"), label)
             end,
+            keep_menu_open = true,
             enabled_func = function() return readConfig(ctx).tweaks[key] == true end,
-            sub_item_table_func = function() return TweakMenus.dialogueFontItems(ctx) end,
+            callback = function(touchmenu_instance)
+                TweakMenus.openDialogueFontPicker(ctx, touchmenu_instance)
+            end,
         })
         table.insert(items, {
             text_func = function()

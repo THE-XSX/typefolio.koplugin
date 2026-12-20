@@ -79,6 +79,7 @@ function TextNodes.normalize(html)
     end
     local piece = TextNodes.decodeEntities(stripped)
     if piece:find("&nbsp;", 1, true) then piece = piece:gsub("&nbsp;", " ") end
+    if piece:find("\194\160", 1, true) then piece = piece:gsub("\194\160", " ") end
     if piece:find("\194\173", 1, true) then piece = piece:gsub("\194\173", "") end
     if piece:find("\239\187\191", 1, true) then piece = piece:gsub("\239\187\191", "") end
     return (piece:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -197,6 +198,159 @@ function TextNodes.extractDialogueSpans(html)
         end
     end
     return out
+end
+
+local function stripWhitespaceWithMap(str)
+    local out = {}
+    local map = {}
+    local len = #str
+    local i = 1
+    while i <= len do
+        local b = str:byte(i)
+        if b == 32 or b == 9 or b == 10 or b == 13 then
+            i = i + 1
+        elseif b == 0xC2 and str:byte(i + 1) == 0xA0 then
+            i = i + 2 -- UTF-8 NBSP
+        elseif b == 0xE3 and str:byte(i + 1) == 0x80 and str:byte(i + 2) == 0x80 then
+            i = i + 3 -- UTF-8 full-width space (U+3000)
+        else
+            out[#out + 1] = str:sub(i, i)
+            map[#map + 1] = i
+            i = i + 1
+        end
+    end
+    return table.concat(out), map
+end
+
+local function utf8Len(str)
+    local count = 0
+    local i = 1
+    local len = #str
+    while i <= len do
+        local b = str:byte(i)
+        if b >= 0xF0 then
+            i = i + 4
+        elseif b >= 0xE0 then
+            i = i + 3
+        elseif b >= 0xC0 then
+            i = i + 2
+        else
+            i = i + 1
+        end
+        count = count + 1
+    end
+    return count
+end
+
+-- Returns true when the entire block HTML consists solely of dialogue-classed
+-- <span> text (no narration outside those spans). Immune to line-wrap and
+-- cross-page text extraction glitches.
+function TextNodes.isWholeBlockDialogue(html, spans)
+    if type(html) ~= "string" or type(spans) ~= "table" or #spans == 0 then
+        return false
+    end
+    local full = TextNodes.normalize(html)
+    if full == "" then return false end
+    local compact_full = stripWhitespaceWithMap(full)
+    local compact_spans = stripWhitespaceWithMap(table.concat(spans))
+    return compact_full ~= "" and compact_full == compact_spans
+end
+
+local function mergeByteRanges(ranges)
+    if #ranges <= 1 then return ranges end
+    table.sort(ranges, function(a, b)
+        return a.s == b.s and a.e < b.e or a.s < b.s
+    end)
+    local merged = { { s = ranges[1].s, e = ranges[1].e } }
+    for i = 2, #ranges do
+        local cur = ranges[i]
+        local prev = merged[#merged]
+        if cur.s <= prev.e + 1 then
+            if cur.e > prev.e then prev.e = cur.e end
+        else
+            merged[#merged + 1] = { s = cur.s, e = cur.e }
+        end
+    end
+    return merged
+end
+
+-- Matches extracted dialogue span strings against the visible `block_text`,
+-- handling exact matches, whitespace differences from line wraps, and
+-- cross-page prefix / suffix / middle slices when a long span crosses a page break.
+function TextNodes.matchDialogueRanges(block_text, spans)
+    local ranges = {}
+    if type(block_text) ~= "string" or block_text == "" or type(spans) ~= "table" or #spans == 0 then
+        return ranges
+    end
+    local search_from = 1
+    local compact_block, map_orig
+
+    local function ensureCompactBlock()
+        if not compact_block then
+            compact_block, map_orig = stripWhitespaceWithMap(block_text)
+        end
+    end
+
+    for _, inner in ipairs(spans) do
+        local f, l = block_text:find(inner, search_from, true)
+        if not f and search_from > 1 then
+            f, l = block_text:find(inner, 1, true)
+        end
+        if not f then
+            -- Whitespace-insensitive match (line wraps, NBSP, full-width spaces)
+            ensureCompactBlock()
+            local compact_inner = stripWhitespaceWithMap(inner)
+            if compact_inner ~= "" then
+                local cf, cl = compact_block:find(compact_inner, 1, true)
+                if cf and cl and map_orig[cf] and map_orig[cl] then
+                    f, l = map_orig[cf], map_orig[cl]
+                elseif utf8Len(compact_block) >= 2 and compact_inner:find(compact_block, 1, true) then
+                    -- Current page slice lies entirely inside a multi-page dialogue span.
+                    f, l = 1, #block_text
+                else
+                    -- Cross-page suffix: start of visible block matches tail of `inner`.
+                    local max_ov = math.min(#compact_block, #compact_inner)
+                    local best_s, best_e
+                    local chars_b = TextNodes.utf8Chars(compact_block)
+                    -- Try longest prefix of compact_block that is a suffix of compact_inner.
+                    for n = #chars_b, 1, -1 do
+                        local prefix_end = chars_b[n].byte_end
+                        local cand = compact_block:sub(1, prefix_end)
+                        if #cand <= max_ov and compact_inner:sub(-#cand) == cand then
+                            if n >= 2 or cand == "”" or cand == "」" or cand == "』" then
+                                best_s, best_e = map_orig[1], map_orig[prefix_end]
+                            end
+                            break
+                        end
+                    end
+                    if best_s then
+                        ranges[#ranges + 1] = { s = best_s, e = best_e }
+                    end
+                    -- Cross-page prefix: end of visible block matches head of `inner`.
+                    local best_ps, best_pe
+                    for i = 1, #chars_b do
+                        local suf_start = chars_b[i].byte_start
+                        local cand = compact_block:sub(suf_start)
+                        local count = #chars_b - i + 1
+                        if #cand <= max_ov and compact_inner:sub(1, #cand) == cand then
+                            if count >= 2 or cand == "“" or cand == "「" or cand == "『" then
+                                best_ps, best_pe = map_orig[suf_start], map_orig[#compact_block]
+                            end
+                            break
+                        end
+                    end
+                    if best_ps then
+                        ranges[#ranges + 1] = { s = best_ps, e = best_pe }
+                    end
+                end
+            end
+        end
+        if f and l then
+            ranges[#ranges + 1] = { s = f, e = l }
+            search_from = l + 1
+        end
+    end
+    return mergeByteRanges(ranges)
 end
 
 return TextNodes

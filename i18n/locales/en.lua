@@ -247,6 +247,7 @@ return {
         -- Dialogue font & cached tagged EPUB copy
         ["Follow body font"] = "Follow body font",
         ["Dialogue styling"] = "Dialogue styling",
+        ["Dialogue font"] = "Dialogue font",
         ["Dialogue font: %1"] = "Dialogue font: %1",
         ["Font color: %1"] = "Font color: %1",
         ["Default"] = "Default",

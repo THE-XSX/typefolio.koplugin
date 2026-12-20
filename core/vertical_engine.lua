@@ -712,18 +712,22 @@ local function markDialogueSpansInBlock(block_chars, block_text, html, dlg_enabl
     local has_dlg_class = false
     if type(html) == "string" and html ~= "" then
         local spans = TextNodes.extractDialogueSpans(html)
-        local search_from = 1
-        for _, inner in ipairs(spans) do
-            local f, l = block_text:find(inner, search_from, true)
-            if not f and search_from > 1 then
-                f, l = block_text:find(inner, 1, true)
-            end
-            if f and l then
+        if #spans > 0 then
+            if TextNodes.isWholeBlockDialogue(html, spans) then
                 has_dlg_class = true
-                search_from = l + 1
                 for _, ch in ipairs(block_chars) do
-                    if ch.byte_start >= f and ch.byte_end <= l then
-                        ch.is_dialogue = true
+                    ch.is_dialogue = true
+                end
+            else
+                local ranges = TextNodes.matchDialogueRanges(block_text, spans)
+                if #ranges > 0 then
+                    has_dlg_class = true
+                    for _, r in ipairs(ranges) do
+                        for _, ch in ipairs(block_chars) do
+                            if ch.byte_start >= r.s and ch.byte_end <= r.e then
+                                ch.is_dialogue = true
+                            end
+                        end
                     end
                 end
             end
