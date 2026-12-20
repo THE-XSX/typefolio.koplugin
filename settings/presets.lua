@@ -415,6 +415,69 @@ function PresetsSettings.presetFileItems(ctx)
     return items
 end
 
+function PresetsSettings.applyBuiltInVertical(ctx, name)
+    local spec = Config.VERTICAL_PRESETS[name]
+    if not spec then return false end
+    local config = ctx.getConfig(ctx.ui)
+    applyVerticalPreset(config, spec)
+    ctx.applyStyle(config)
+    return true
+end
+
+function PresetsSettings.applyBuiltInHorizontal(ctx, key)
+    local preset = CSSTemplates.presets[key]
+    if not preset then return false end
+    -- Start from the reader's current config and let the preset overwrite only
+    -- what it actually defines, preserving unrelated toggles (dialogue/emphasis
+    -- painters, skip_headings, skip_blockquotes, awareness, etc.).
+    local config = ctx.getConfig(ctx.ui)
+    config.underline = preset.underline
+    config.dash_pattern = preset.dash_pattern or "normal"
+    config.tweaks = {}
+    for tweak, enabled in pairs(preset.tweaks or {}) do
+        config.tweaks[tweak] = enabled
+    end
+    if type(preset.tweak_params) == "table" then
+        config.tweak_params = config.tweak_params or {}
+        for tweak, params in pairs(preset.tweak_params) do
+            if type(params) == "table" then
+                local copy = {}
+                for pk, pv in pairs(params) do copy[pk] = pv end
+                config.tweak_params[tweak] = copy
+            end
+        end
+    end
+    local defaults = Config.defaults()
+    for _, bar in ipairs({ "custom_header", "custom_footer" }) do
+        local base = Config.clone(defaults[bar] or {})
+        local spec = preset[bar]
+        if type(spec) == "table" then
+            for sk, sv in pairs(spec) do
+                base[sk] = sv
+            end
+        end
+        config[bar] = base
+    end
+    config.koreader_settings = {}
+    if type(preset.koreader_settings) == "table" then
+        for kk, kv in pairs(preset.koreader_settings) do
+            if type(kv) == "table" then
+                local list = {}
+                for idx, item_val in ipairs(kv) do list[idx] = item_val end
+                config.koreader_settings[kk] = list
+            else
+                config.koreader_settings[kk] = kv
+            end
+        end
+    end
+    -- The built-in platform presets are horizontal styles; applying
+    -- one should visibly return the book to horizontal reading.
+    config.vertical_layout = config.vertical_layout or {}
+    config.vertical_layout.enabled = false
+    ctx.applyStyle(config)
+    return true
+end
+
 function PresetsSettings.items(ctx)
     local tr = ctx.tr
     local T = ctx.T
@@ -443,9 +506,7 @@ function PresetsSettings.items(ctx)
                 text = T(tr("Preset: %1"), tr(label)),
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    local config = getConfig(ui)
-                    applyVerticalPreset(config, spec)
-                    applyStyle(config)
+                    PresetsSettings.applyBuiltInVertical(ctx, name)
                     notify(T(tr("Applied preset: %1"), tr(label)))
                     if touchmenu_instance then touchmenu_instance:updateItems() end
                 end,
@@ -461,54 +522,7 @@ function PresetsSettings.items(ctx)
             text = T(tr("Preset: %1"), tr(preset.name)),
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                -- Start from the reader's current config and let the preset overwrite only
-                -- what it actually defines, preserving unrelated toggles (dialogue/emphasis
-                -- painters, skip_headings, skip_blockquotes, awareness, etc.).
-                local config = getConfig(ui)
-                config.underline = preset.underline
-                config.dash_pattern = preset.dash_pattern or "normal"
-                config.tweaks = {}
-                for tweak, enabled in pairs(preset.tweaks or {}) do
-                    config.tweaks[tweak] = enabled
-                end
-                if type(preset.tweak_params) == "table" then
-                    config.tweak_params = config.tweak_params or {}
-                    for tweak, params in pairs(preset.tweak_params) do
-                        if type(params) == "table" then
-                            local copy = {}
-                            for pk, pv in pairs(params) do copy[pk] = pv end
-                            config.tweak_params[tweak] = copy
-                        end
-                    end
-                end
-                local defaults = Config.defaults()
-                for _, bar in ipairs({ "custom_header", "custom_footer" }) do
-                    local base = Config.clone(defaults[bar] or {})
-                    local spec = preset[bar]
-                    if type(spec) == "table" then
-                        for sk, sv in pairs(spec) do
-                            base[sk] = sv
-                        end
-                    end
-                    config[bar] = base
-                end
-                config.koreader_settings = {}
-                if type(preset.koreader_settings) == "table" then
-                    for kk, kv in pairs(preset.koreader_settings) do
-                        if type(kv) == "table" then
-                            local list = {}
-                            for idx, item_val in ipairs(kv) do list[idx] = item_val end
-                            config.koreader_settings[kk] = list
-                        else
-                            config.koreader_settings[kk] = kv
-                        end
-                    end
-                end
-                -- The built-in platform presets are horizontal styles; applying
-                -- one should visibly return the book to horizontal reading.
-                config.vertical_layout = config.vertical_layout or {}
-                config.vertical_layout.enabled = false
-                applyStyle(config)
+                PresetsSettings.applyBuiltInHorizontal(ctx, key)
                 notify(T(tr("Applied preset: %1"), tr(preset.name)))
                 if touchmenu_instance then touchmenu_instance:updateItems() end
             end,

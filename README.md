@@ -39,7 +39,7 @@
 1. **排版预设**：4 套内置全局预设——3 套横排真机实拍校准风格（**微信读书风格**、**番茄小说风格**、**KOBO 原生风格**）与 1 套独立一级竖排预设（**竖排 · 仿古刻本**），以及自定义预设管理（含「新书默认预设 ★」与 `.typefolio.json` 导入/导出）和「恢复默认排版」。竖排预设拥有完整的字体、字号、行距、边距、配色、竖排引擎参数与左右侧状态栏，不继承当前横排预设的残留设置；选择任意横排风格会自动退出竖排。
 2. **正文与章节**：按「阅读方向 → 正文排版 → 信笺线 → 对话/引用 → 章节」分组。集中管理**竖排排版（仿古刻本一键预设，段落连续排版或每段另起一列、首行缩进、列距、字距、章题样式、界行与单/双边版框，以及划线触控与从右向左翻页）**、**正文字体颜色**（正文与对话各自独立选色，支持护眼彩色预设与自定义 `#RRGGBB`）、段落间距、**首行缩进**（跟随书籍 / 不缩进 / 一字 / 两字）、**正文对齐**（跟随书籍 / 左对齐 / 两端对齐）、信笺线与下划线（左栏勾选一键开关 + 实线/短虚线/密点/粗细调整）、对话样式（对话字体 + 对话独立色彩 + 无损标注副本 + 自动打开副本）、引用块装饰，以及 **章节**子菜单（标题装饰 / 章节分页 / 首字下沉）。
 3. **状态栏**：独立管理页眉与页脚。横排时显示在顶部/底部，开启竖排后自动移到页面**右侧（页眉）/左侧（页脚）**并改为自上而下的正立竖排文字，正文版心会自动为其预留左右边距。支持勾选框快捷开关、8 组平台/设备/竖排状态栏局部预设（单独替换状态栏而不影响正文排版），以及 19 种三插槽内容、5 种分割线/进度条与原生状态栏禁用防误触。
-4. **使用指南**：内置概览与渲染说明、手势与预设说明。
+4. **使用指南**：内置概览与渲染说明、手势与预设说明，以及「重新体验新手引导」入口。
 5. **插件更新**（文件管理器工具菜单亦提供「文笺：插件更新」）：支持启动后每 24 小时已联网静默检查 GitHub Releases 新版本与手动立即检查，**优先通过 `https://gh-proxy.com/` 加速代理下载发布包**（支持自定义加速代理地址，代理失败时自动回退至 GitHub 直连），并在暂存校验通过、带备份回滚保护地原位更新后提示重启 KOReader。
 6. **改动后预览页面**（默认开）：每次修改设置后自动临时收起菜单预览页面效果，轻触任意位置即原样回到当前子菜单。
 
@@ -151,7 +151,7 @@ The showcase above illustrates a typical combination of Type Folio's core capabi
 1. **Presets** — 4 built-in global presets: 3 calibrated horizontal platform styles (**WeRead Style**, **Fanqie Novel Style**, **Kobo Native Style**) and 1 complete, independent vertical preset (**Vertical · Classic**), plus custom presets (with "Default for new books ★" and versioned `.typefolio.json` import/export) and **Restore default typesetting**. The vertical preset owns its typography, font face, size, spacing, margins, colors, vertical layout and side status bars instead of layering over a horizontal preset; choosing a horizontal preset exits vertical mode.
 2. **Body & chapters** — grouped as **reading direction → body typography → ruled lines → dialogue/quotes → chapters**. Includes **Vertical typesetting** (built-in upright vertical engine—no 90° rotation or special fonts needed—with touch/highlight/underline adaptation, independent paragraph flow/indent/column & character spacing, two clearly named heading styles, column rules / frames with adjustable line thickness, and automatic right/left side status bars), **Body font color** (independent from dialogue, with grayscale + 10 curated reading colors + custom `#RRGGBB`), **Paragraph spacing** (`0.00–1.50 em`), **First-line indent** (Follow book / No indent / One character / Two characters), **Text alignment** (Follow book / Left / Justify), **Ruled lines & underlines** (quick checkmark toggle, solid/dashed/dotted strokes, 1.0–2.5px & custom px, skip headings/blockquotes), **Dialogue** (dedicated dialogue font + independent font color & custom hex + background tint + bold/italic + non-destructive `.tf_dlg.epub` copy + batch folder tagging), **Blockquote**, and a **Chapters** submenu (heading borders, bold, chapter page breaks, and drop caps).
 3. **Status bar** — 8 curated status-bar layout presets (including a vertical side-bar layout; swap bars without disturbing body typography), quick checkmark toggles for **Custom top header** & **Custom bottom footer** (right header / left footer in vertical mode), **Disable system status bar** (hide native status bar and lock it to prevent accidental taps), 19 slot contents across Left/Center/Right (top/center/bottom along side bars), and 5 clean dividers (None / Solid / Dashed / Small dots / Progress bar).
-4. **Help / user guide** — overview & rendering notes, gestures & presets guide.
+4. **Help / user guide** — overview & rendering notes, gestures & presets guide, and a replay entry for the first-run onboarding guide.
 5. **Plugin updates** (also available under File Manager → Tools → **Type Folio: Plugin updates**) — checks GitHub Releases automatically once every 24 hours when already online (or on demand), accelerates API and `.zip` release downloads via `https://gh-proxy.com/` (customizable proxy URL with automatic direct-GitHub fallback), validates staged packages before installing with backup/rollback, and prompts to restart KOReader.
 6. **Preview page after each change** — default on: steps the menu aside after every change so the page is visible, and any touch or key returns to the exact submenu, tab, and page.
 
@@ -200,6 +200,19 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 ---
 
 ## 更新记录 / Changelog
+
+### 2026-12-20 (v3.9.0)
+
+- **新增游戏式首次使用新手引导**：
+  - 新增 `settings/onboarding.lua`：仅在首次安装或首次升级至本版本（`typefolio_onboarding_version` 版本号控制）打开可重排书籍时触发，完成、跳过或触发彩蛋后才持久化，关书时自动清理弹窗与后台任务。
+  - 趣味问答开场（「你是文笺高手吗？」连点叠加「高」字，第 6 次触发「真·文笺宗师」彩蛋）、改动后预览教学（`我知豆了`）、6 张分步技能卡片（支持跳过介绍与上下翻卡）、对话样式引导（EPUB 自动支持批量处理并重命名为「书名-作者.epub」，提供备份到隐藏文件夹 / 留在原处 / 删除原文件三选一；处理包含当前正在读的书，完成后支持一键重新打开）、非 EPUB 自动跳过及结尾开局风格推荐。
+  - 统一使用 `session.widgets`、`closeAll()` 与 `transition()` 管理引导弹窗栈，避免 `ButtonDialog` / `ConfirmBox` 叠层卡死。
+  - 抽取 `PresetsSettings.applyBuiltInHorizontal` 与 `PresetsSettings.applyBuiltInVertical` 供预设菜单与新手引导共用；在「使用指南」中新增「重新体验新手引导」入口，并同步补齐中英双语翻译。
+- **批量设置记忆与未标注 EPUB 无副本轻提示**：
+  - 新手引导执行批量处理时，将所选目录、输出模式、备份策略、命名规则等同步写入 `typefolio_batch_settings`，后续新增书籍时打开批量菜单即可直接增量处理（已标注图书自动跳过）。
+  - 打开尚未添加对话标记的 EPUB 且当前已开启对话样式时，自动弹出精简无副本处理提示（按已保存偏好提供备份原书 / 直接覆盖 / 保留原书、批量处理所在文件夹、本书不再提示与稍后再说）；修改对话字体时亦改用该无副本处理弹窗，替代强制生成 `.tf_dlg.epub` 副本的提示（手动副本菜单项保留以兼容旧书）。
+- **对话字体选择改用自定义分页弹窗并按字体本身预览**：
+  - 新增 `settings/font_picker_dialog.lua`：按当前页懒加载字体并用字体本身渲染名称，支持自动定位已选字体页、尾页补齐高度防跳动、按钮/滑动/实体翻页键翻页、点击外部或返回键关闭；重构 `core/text_nodes.lua`、`core/vertical_engine.lua`、`painters/painter.lua` 与 `settings/tweak_menus.lua`。
 
 ### 2026-12-20 (v3.8.0)
 

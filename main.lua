@@ -16,6 +16,7 @@ local ModuleLoader = dofile(PLUGIN_ROOT .. "core/module_loader.lua")
 local CSSTemplates = ModuleLoader.load(PLUGIN_ROOT, "css/css_templates.lua")
 local BookContext = ModuleLoader.load(PLUGIN_ROOT, "core/book_context.lua")
 local EpubDialogueTagger = ModuleLoader.load(PLUGIN_ROOT, "tools/epub_dialogue_tagger.lua")
+local EpubBatch = ModuleLoader.load(PLUGIN_ROOT, "tools/epub_batch.lua")
 local Painter = ModuleLoader.load(PLUGIN_ROOT, "painters/painter.lua")
 local HeaderPainter = ModuleLoader.load(PLUGIN_ROOT, "painters/header_painter.lua")
 local FooterPainter = ModuleLoader.load(PLUGIN_ROOT, "painters/footer_painter.lua")
@@ -28,6 +29,7 @@ local PresetCodec = ModuleLoader.load(PLUGIN_ROOT, "css/preset_codec.lua")
 local Settings = ModuleLoader.load(PLUGIN_ROOT, "settings/init.lua")
 local TweakMenus = ModuleLoader.load(PLUGIN_ROOT, "settings/tweak_menus.lua")
 local BatchCopySettings = ModuleLoader.load(PLUGIN_ROOT, "settings/batch_copy.lua")
+local Onboarding = ModuleLoader.load(PLUGIN_ROOT, "settings/onboarding.lua")
 local Updater = ModuleLoader.load(PLUGIN_ROOT, "tools/updater.lua")
 local UpdaterMenu = ModuleLoader.load(PLUGIN_ROOT, "settings/updater_menu.lua")
 local I18n = ModuleLoader.load(PLUGIN_ROOT, "i18n/i18n.lua")
@@ -35,6 +37,7 @@ local tr = I18n.new(PLUGIN_ROOT, { language_setting = "typefolio_language" })
 local PLUGIN_VERSION = (dofile(PLUGIN_ROOT .. "_meta.lua") or {}).version or "0.0.0"
 
 local CenterContainer = require("ui/widget/container/centercontainer")
+local ButtonDialog = require("ui/widget/buttondialog")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
@@ -56,6 +59,7 @@ local PRESET_FOLDER_NAME = "typefolio_presets"
 local PREVIEW_ON_CHANGE_KEY = "typefolio_preview_on_change"
 local BATCH_SETTINGS_KEY = "typefolio_batch_settings"
 local UPDATER_SETTINGS_KEY = "typefolio_updater"
+local SKIP_DIALOGUE_PROMPT_KEY = "typefolio_skip_dialogue_prompt"
 
 local DIALOGUE_SYNC_KEYS = {
     "bookmark",
@@ -410,6 +414,239 @@ function TypeFolio:_initEngine()
     })
 end
 
+function TypeFolio:startOnboarding()
+    if self._onboarding_session and not self._onboarding_session.closed then
+        self._onboarding_session:cancel()
+    end
+    local ctx = self:_buildContext()
+    self._onboarding_session = Onboarding.start(ctx, {
+        mark_done = function(ver)
+            G_reader_settings:saveSetting(Onboarding.SETTING_KEY, ver)
+            G_reader_settings:flush()
+        end,
+        on_done = function(session)
+            if self._onboarding_session == session then
+                self._onboarding_session = nil
+            end
+        end,
+    })
+    return self._onboarding_session
+end
+
+function TypeFolio:_maybeScheduleOnboarding()
+    if self._onboarding_scheduled then return end
+    if self._onboarding_session and not self._onboarding_session.closed then return end
+    if not Onboarding.shouldRun(function(key) return G_reader_settings:readSetting(key) end) then
+        return
+    end
+    local target_ui = self.ui
+    self._onboarding_scheduled = true
+    UIManager:scheduleIn(0.3, function()
+        self._onboarding_scheduled = nil
+        if self.ui ~= target_ui or not (self.ui and self.ui.document) or self.ui.paging then
+            return
+        end
+        if self._switching_to_copy then return end
+        if not Onboarding.shouldRun(function(key) return G_reader_settings:readSetting(key) end) then
+            return
+        end
+        self:startOnboarding()
+    end)
+end
+
+function TypeFolio:_closeUntaggedPrompt()
+    local w = self._untagged_prompt_widget
+    self._untagged_prompt_widget = nil
+    if w then
+        pcall(function() UIManager:close(w) end)
+    end
+end
+
+function TypeFolio:_processCurrentBookFromPreferences(saved)
+    local doc_file = self.ui and self.ui.document and self.ui.document.file
+    if type(doc_file) ~= "string" or not doc_file:lower():match("%.epub$") then
+        showInfo(tr("Dialogue copies are only supported for standard EPUB books."))
+        return
+    end
+    local raw_saved = G_reader_settings:readSetting(BATCH_SETTINGS_KEY)
+    saved = saved or (type(raw_saved) == "table" and EpubBatch.normalizeSettings(raw_saved))
+        or EpubBatch.normalizeSettings({ mode = "overwrite", backup_enabled = true, keep_original_name = true })
+    local src_dir = doc_file:gsub("\\", "/"):match("^(.*)/[^/]+$") or "."
+    if self.ui and self.ui.doc_settings then
+        pcall(function() self.ui.doc_settings:flush() end)
+    end
+
+    local working_msg = InfoMessage:new{ text = tr("Processing book…") }
+    UIManager:show(working_msg)
+    UIManager:forceRePaint()
+
+    local opts
+    if saved.mode == "export" then
+        opts = {
+            mode = "export",
+            target_dir = src_dir,
+            append_tag = saved.append_tag,
+            skip_tagged = false,
+            sync_sidecar = true,
+            lang = saved.lang or "all",
+        }
+    else
+        local bdir = saved.backup_enabled
+            and ((saved.source_dir == src_dir and saved.backup_dir) or EpubBatch.defaultBackupDir(src_dir))
+            or nil
+        opts = {
+            mode = "overwrite",
+            source_dir = src_dir,
+            backup_enabled = saved.backup_enabled,
+            backup_dir = bdir,
+            keep_original_name = saved.keep_original_name,
+            append_tag = saved.append_tag,
+            skip_tagged = false,
+            sync_sidecar = true,
+            lang = saved.lang or "all",
+        }
+    end
+
+    local res = EpubBatch.processOne(doc_file, opts)
+    UIManager:close(working_msg)
+
+    if res.status ~= "done" then
+        showInfo(T(tr("Failed to overwrite book: %1"), tostring(res.reason or "unknown")))
+        return
+    end
+
+    local quotes = tonumber(res.stats and res.stats.quotes_tagged) or 0
+    notify(T(tr("Tagged %1 dialogue runs. Reloading book…"), tostring(quotes)))
+    local ok_reader, ReaderUI = pcall(require, "apps/reader/readerui")
+    if ok_reader and ReaderUI and type(ReaderUI.showReader) == "function" then
+        local dest_path = res.dest_path
+        UIManager:nextTick(function()
+            ReaderUI:showReader(dest_path)
+        end)
+    end
+end
+
+function TypeFolio:_showUntaggedDialoguePrompt()
+    local doc_file = self.ui and self.ui.document and self.ui.document.file
+    if type(doc_file) ~= "string" or not doc_file:lower():match("%.epub$") then
+        return
+    end
+    self:_closeUntaggedPrompt()
+    local raw_saved = G_reader_settings:readSetting(BATCH_SETTINGS_KEY)
+    local saved = (type(raw_saved) == "table" and EpubBatch.normalizeSettings(raw_saved))
+        or EpubBatch.normalizeSettings({ mode = "overwrite", backup_enabled = true, keep_original_name = true })
+
+    local title_text
+    local primary_label
+    if saved.mode == "export" then
+        title_text = tr("UNTAGGED_PROMPT_TITLE_EXPORT")
+        primary_label = tr("UNTAGGED_BTN_PROCESS_EXPORT")
+    elseif saved.backup_enabled == false then
+        title_text = tr("UNTAGGED_PROMPT_TITLE_DELETE")
+        primary_label = tr("UNTAGGED_BTN_PROCESS_DELETE")
+    else
+        title_text = tr("UNTAGGED_PROMPT_TITLE_BACKUP")
+        primary_label = tr("UNTAGGED_BTN_PROCESS_BACKUP")
+    end
+
+    local dialog
+    dialog = ButtonDialog:new{
+        title = title_text,
+        title_align = "center",
+        buttons = {
+            {
+                {
+                    text = primary_label,
+                    callback = function()
+                        self:_closeUntaggedPrompt()
+                        UIManager:nextTick(function()
+                            self:_processCurrentBookFromPreferences(saved)
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = tr("UNTAGGED_BTN_BATCH_FOLDER"),
+                    callback = function()
+                        self:_closeUntaggedPrompt()
+                        UIManager:nextTick(function()
+                            self:onShowBatchMenu()
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = tr("UNTAGGED_BTN_NEVER_BOOK"),
+                    callback = function()
+                        self:_closeUntaggedPrompt()
+                        if self.ui and self.ui.doc_settings then
+                            self.ui.doc_settings:saveSetting(SKIP_DIALOGUE_PROMPT_KEY, true)
+                            self.ui.doc_settings:flush()
+                        end
+                    end,
+                },
+            },
+            {
+                {
+                    text = tr("Later"),
+                    callback = function()
+                        self:_closeUntaggedPrompt()
+                    end,
+                },
+            },
+        },
+    }
+    self._untagged_prompt_widget = dialog
+    UIManager:show(dialog)
+end
+
+function TypeFolio:_maybeScheduleUntaggedPrompt()
+    if self._untagged_prompt_scheduled or self._untagged_prompt_widget then return end
+    if self._switching_to_copy then return end
+    if Onboarding.shouldRun(function(key) return G_reader_settings:readSetting(key) end) then
+        return
+    end
+    local doc_file = self.ui and self.ui.document and self.ui.document.file
+    if type(doc_file) ~= "string" or not doc_file:lower():match("%.epub$") then return end
+    if EpubDialogueTagger.isTaggedCopy(doc_file) then return end
+    if self.ui and self.ui.doc_settings
+            and self.ui.doc_settings:readSetting(SKIP_DIALOGUE_PROMPT_KEY) == true then
+        return
+    end
+    local cfg = self:_getReadonlyConfig(self.ui)
+    if not (cfg and cfg.tweaks and cfg.tweaks.dialogue_style == true) then return end
+    if self:_hasDocTagMarker(doc_file) then return end
+    if self.book_context and self.book_context:hasDialogueClassMarkup() then return end
+
+    local target_ui = self.ui
+    local target_file = doc_file
+    self._untagged_prompt_scheduled = true
+    UIManager:scheduleIn(0.35, function()
+        self._untagged_prompt_scheduled = nil
+        if self.ui ~= target_ui or not (self.ui and self.ui.document) or self.ui.paging then
+            return
+        end
+        if self.ui.document.file ~= target_file or self._switching_to_copy then return end
+        if self._onboarding_session and not self._onboarding_session.closed then return end
+        if Onboarding.shouldRun(function(key) return G_reader_settings:readSetting(key) end) then
+            return
+        end
+        if self.ui.doc_settings and self.ui.doc_settings:readSetting(SKIP_DIALOGUE_PROMPT_KEY) == true then
+            return
+        end
+        local inspect = EpubDialogueTagger.inspectEpub(target_file, {
+            extract_metadata = false,
+            scan_html_fallback = true,
+        })
+        if not inspect or inspect.error or inspect.has_marker or inspect.has_tf_dlg then
+            return
+        end
+        self:_showUntaggedDialoguePrompt()
+    end)
+end
+
 function TypeFolio:_scheduleAutoUpdateCheck()
     if rawget(_G, "_typefolio_auto_update_checked") then return end
     _G._typefolio_auto_update_checked = true
@@ -634,10 +871,14 @@ function TypeFolio:onReaderReady()
                     end
                 end)
             end
+            self:_maybeScheduleOnboarding()
+            self:_maybeScheduleUntaggedPrompt()
             return
         end
     end
     applyStyle(self, getConfig(self.ui), { skip_persist = true })
+    self:_maybeScheduleOnboarding()
+    self:_maybeScheduleUntaggedPrompt()
 end
 
 function TypeFolio:_invalidatePainter(reason)
@@ -680,6 +921,13 @@ end
 
 function TypeFolio:onCloseDocument()
     if not (self.ui and self.ui.document) then return end
+    self._onboarding_scheduled = nil
+    self._untagged_prompt_scheduled = nil
+    self:_closeUntaggedPrompt()
+    if self._onboarding_session then
+        self._onboarding_session:cancel()
+        self._onboarding_session = nil
+    end
     if self.menu_preview then self.menu_preview:cancel() end
     if self.vertical_engine then
         self.vertical_engine:detach()
@@ -1159,6 +1407,8 @@ function TypeFolio:_buildContext()
         getDialogueCacheSummary = function() return self:_getDialogueCacheSummary() end,
         clearDialogueCache = function() return self:_clearDialogueCache() end,
         enabledEffects = function(config) return enabledEffects(config) end,
+        startOnboarding = function() return self:startOnboarding() end,
+        processCurrentBookWithPrefs = function() return self:_showUntaggedDialoguePrompt() end,
     }
     return ctx
 end

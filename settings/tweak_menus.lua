@@ -563,16 +563,20 @@ local function buildDialogueFontModel(ctx)
 
         if face ~= "" and ctx.hasDialogueClassMarkup and not ctx.hasDialogueClassMarkup()
                 and ctx.canGenerateDialogueCopy and ctx.canGenerateDialogueCopy() then
-            UIManager:show(ConfirmBox:new{
-                text = tr("Changing dialogue font requires generating a dialogue copy for this book. Generate a copy now without modifying the original book?"),
-                ok_text = tr("Generate & open"),
-                ok_callback = function()
-                    if ctx.generateDialogueTaggedCopy then
-                        ctx.generateDialogueTaggedCopy(touchmenu_instance)
-                    end
-                end,
-                cancel_text = tr("Later"),
-            })
+            if ctx.processCurrentBookWithPrefs then
+                ctx.processCurrentBookWithPrefs()
+            else
+                UIManager:show(ConfirmBox:new{
+                    text = tr("Changing dialogue font requires generating a dialogue copy for this book. Generate a copy now without modifying the original book?"),
+                    ok_text = tr("Generate & open"),
+                    ok_callback = function()
+                        if ctx.generateDialogueTaggedCopy then
+                            ctx.generateDialogueTaggedCopy(touchmenu_instance)
+                        end
+                    end,
+                    cancel_text = tr("Later"),
+                })
+            end
         end
     end
 

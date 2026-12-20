@@ -13,7 +13,7 @@ function HelpSettings.subItems(ctx)
     local tr = ctx.tr
     local showInfo = ctx.showInfo
 
-    return {
+    local items = {
         {
             text = tr("Overview & Rendering"),
             keep_menu_open = true,
@@ -45,6 +45,27 @@ function HelpSettings.subItems(ctx)
             end,
         },
     }
+
+    if ctx.startOnboarding then
+        table.insert(items, {
+            text = tr("Replay beginner guide"),
+            callback = function(touchmenu_instance)
+                if touchmenu_instance and touchmenu_instance.close_callback then
+                    pcall(touchmenu_instance.close_callback)
+                end
+                local ok_uim, UIManager = pcall(require, "ui/uimanager")
+                if ok_uim and UIManager and type(UIManager.nextTick) == "function" then
+                    UIManager:nextTick(function()
+                        ctx.startOnboarding()
+                    end)
+                else
+                    ctx.startOnboarding()
+                end
+            end,
+        })
+    end
+
+    return items
 end
 
 return HelpSettings
