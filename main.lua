@@ -462,45 +462,64 @@ function TypeFolio:_closeUntaggedPrompt()
     end
 end
 
-function TypeFolio:_processCurrentBookFromPreferences(saved)
+function TypeFolio:_processCurrentBookPolicy(policy)
     local doc_file = self.ui and self.ui.document and self.ui.document.file
     if type(doc_file) ~= "string" or not doc_file:lower():match("%.epub$") then
         showInfo(tr("Dialogue copies are only supported for standard EPUB books."))
         return
     end
-    local raw_saved = G_reader_settings:readSetting(BATCH_SETTINGS_KEY)
-    saved = saved or (type(raw_saved) == "table" and EpubBatch.normalizeSettings(raw_saved))
-        or EpubBatch.normalizeSettings({ mode = "overwrite", backup_enabled = true, keep_original_name = true })
     local src_dir = doc_file:gsub("\\", "/"):match("^(.*)/[^/]+$") or "."
     if self.ui and self.ui.doc_settings then
         pcall(function() self.ui.doc_settings:flush() end)
     end
+
+    local mode, backup_enabled
+    if policy == "keep" then
+        mode = "export"
+        backup_enabled = false
+    elseif policy == "delete" then
+        mode = "overwrite"
+        backup_enabled = false
+    else
+        mode = "overwrite"
+        backup_enabled = true
+    end
+
+    local raw_saved = G_reader_settings:readSetting(BATCH_SETTINGS_KEY)
+    local saved = EpubBatch.normalizeSettings(type(raw_saved) == "table" and raw_saved or {})
+    saved.mode = mode
+    saved.backup_enabled = backup_enabled
+    saved.keep_original_name = false
+    saved.append_tag = false
+    saved.target_dir = (mode == "export") and src_dir or saved.target_dir
+    saved.backup_dir = (mode == "overwrite" and backup_enabled)
+        and EpubBatch.defaultBackupDir(src_dir) or nil
+    saved.skip_tagged = true
+    G_reader_settings:saveSetting(BATCH_SETTINGS_KEY, saved)
+    G_reader_settings:flush()
 
     local working_msg = InfoMessage:new{ text = tr("Processing book…") }
     UIManager:show(working_msg)
     UIManager:forceRePaint()
 
     local opts
-    if saved.mode == "export" then
+    if mode == "export" then
         opts = {
             mode = "export",
             target_dir = src_dir,
-            append_tag = saved.append_tag,
+            append_tag = false,
             skip_tagged = false,
             sync_sidecar = true,
             lang = saved.lang or "all",
         }
     else
-        local bdir = saved.backup_enabled
-            and ((saved.source_dir == src_dir and saved.backup_dir) or EpubBatch.defaultBackupDir(src_dir))
-            or nil
         opts = {
             mode = "overwrite",
             source_dir = src_dir,
-            backup_enabled = saved.backup_enabled,
-            backup_dir = bdir,
-            keep_original_name = saved.keep_original_name,
-            append_tag = saved.append_tag,
+            backup_enabled = backup_enabled,
+            backup_dir = backup_enabled and EpubBatch.defaultBackupDir(src_dir) or nil,
+            keep_original_name = false,
+            append_tag = false,
             skip_tagged = false,
             sync_sidecar = true,
             lang = saved.lang or "all",
@@ -526,80 +545,130 @@ function TypeFolio:_processCurrentBookFromPreferences(saved)
     end
 end
 
-function TypeFolio:_showUntaggedDialoguePrompt()
+function TypeFolio:_showUntaggedDialoguePrompt(opts)
+    opts = opts or {}
     local doc_file = self.ui and self.ui.document and self.ui.document.file
     if type(doc_file) ~= "string" or not doc_file:lower():match("%.epub$") then
         return
     end
     self:_closeUntaggedPrompt()
-    local raw_saved = G_reader_settings:readSetting(BATCH_SETTINGS_KEY)
-    local saved = (type(raw_saved) == "table" and EpubBatch.normalizeSettings(raw_saved))
-        or EpubBatch.normalizeSettings({ mode = "overwrite", backup_enabled = true, keep_original_name = true })
 
-    local title_text
-    local primary_label
-    if saved.mode == "export" then
-        title_text = tr("UNTAGGED_PROMPT_TITLE_EXPORT")
-        primary_label = tr("UNTAGGED_BTN_PROCESS_EXPORT")
-    elseif saved.backup_enabled == false then
-        title_text = tr("UNTAGGED_PROMPT_TITLE_DELETE")
-        primary_label = tr("UNTAGGED_BTN_PROCESS_DELETE")
-    else
-        title_text = tr("UNTAGGED_PROMPT_TITLE_BACKUP")
-        primary_label = tr("UNTAGGED_BTN_PROCESS_BACKUP")
-    end
-
-    local dialog
-    dialog = ButtonDialog:new{
-        title = title_text,
-        title_align = "center",
-        buttons = {
+    local ConfirmBox = require("ui/widget/confirmbox")
+    local buttons = {
+        {
             {
-                {
-                    text = primary_label,
-                    callback = function()
-                        self:_closeUntaggedPrompt()
-                        UIManager:nextTick(function()
-                            self:_processCurrentBookFromPreferences(saved)
-                        end)
-                    end,
-                },
+                text = tr("FIX_DLG_BTN_HIDE"),
+                callback = function()
+                    self:_closeUntaggedPrompt()
+                    UIManager:nextTick(function()
+                        self:_processCurrentBookPolicy("hide")
+                    end)
+                end,
             },
+        },
+        {
             {
-                {
-                    text = tr("UNTAGGED_BTN_BATCH_FOLDER"),
-                    callback = function()
-                        self:_closeUntaggedPrompt()
-                        UIManager:nextTick(function()
-                            self:onShowBatchMenu()
-                        end)
-                    end,
-                },
+                text = tr("FIX_DLG_BTN_KEEP"),
+                callback = function()
+                    self:_closeUntaggedPrompt()
+                    UIManager:nextTick(function()
+                        self:_processCurrentBookPolicy("keep")
+                    end)
+                end,
             },
+        },
+        {
             {
-                {
-                    text = tr("UNTAGGED_BTN_NEVER_BOOK"),
-                    callback = function()
-                        self:_closeUntaggedPrompt()
-                        if self.ui and self.ui.doc_settings then
-                            self.ui.doc_settings:saveSetting(SKIP_DIALOGUE_PROMPT_KEY, true)
-                            self.ui.doc_settings:flush()
-                        end
-                    end,
-                },
+                text = tr("FIX_DLG_BTN_DELETE"),
+                callback = function()
+                    self:_closeUntaggedPrompt()
+                    UIManager:nextTick(function()
+                        local confirm
+                        confirm = ConfirmBox:new{
+                            text = tr("FIX_DLG_DELETE_CONFIRM"),
+                            ok_text = tr("FIX_DLG_BTN_DELETE_CONFIRM"),
+                            cancel_text = tr("Cancel"),
+                            ok_callback = function()
+                                self:_closeUntaggedPrompt()
+                                UIManager:nextTick(function()
+                                    self:_processCurrentBookPolicy("delete")
+                                end)
+                            end,
+                            cancel_callback = function()
+                                self:_closeUntaggedPrompt()
+                                UIManager:nextTick(function()
+                                    self:_showUntaggedDialoguePrompt(opts)
+                                end)
+                            end,
+                        }
+                        self._untagged_prompt_widget = confirm
+                        UIManager:show(confirm)
+                    end)
+                end,
             },
+        },
+        {
             {
-                {
-                    text = tr("Later"),
-                    callback = function()
-                        self:_closeUntaggedPrompt()
-                    end,
-                },
+                text = tr("UNTAGGED_BTN_BATCH_FOLDER"),
+                callback = function()
+                    self:_closeUntaggedPrompt()
+                    UIManager:nextTick(function()
+                        self:onShowBatchMenu()
+                    end)
+                end,
             },
         },
     }
+
+    if opts.show_never then
+        table.insert(buttons, {
+            {
+                text = tr("UNTAGGED_BTN_NEVER_BOOK"),
+                callback = function()
+                    self:_closeUntaggedPrompt()
+                    if self.ui and self.ui.doc_settings then
+                        self.ui.doc_settings:saveSetting(SKIP_DIALOGUE_PROMPT_KEY, true)
+                        self.ui.doc_settings:flush()
+                    end
+                end,
+            },
+        })
+    end
+
+    table.insert(buttons, {
+        {
+            text = tr("Later"),
+            callback = function()
+                self:_closeUntaggedPrompt()
+            end,
+        },
+    })
+
+    local dialog = ButtonDialog:new{
+        title = tr("FIX_DLG_TITLE"),
+        title_align = "center",
+        buttons = buttons,
+    }
     self._untagged_prompt_widget = dialog
     UIManager:show(dialog)
+end
+
+function TypeFolio:_checkDialogueSupportAfterEnable()
+    local doc_file = self.ui and self.ui.document and self.ui.document.file
+    if type(doc_file) ~= "string" or not doc_file:lower():match("%.epub$") then
+        return
+    end
+    if EpubDialogueTagger.isTaggedCopy(doc_file) then return end
+    if self:_hasDocTagMarker(doc_file) then return end
+    if self.book_context and self.book_context:hasDialogueClassMarkup() then return end
+    local inspect = EpubDialogueTagger.inspectEpub(doc_file, {
+        extract_metadata = false,
+        scan_html_fallback = true,
+    })
+    if not inspect or inspect.error or inspect.has_marker or inspect.has_tf_dlg then
+        return
+    end
+    self:_showUntaggedDialoguePrompt({ show_never = false })
 end
 
 function TypeFolio:_maybeScheduleUntaggedPrompt()
@@ -643,7 +712,7 @@ function TypeFolio:_maybeScheduleUntaggedPrompt()
         if not inspect or inspect.error or inspect.has_marker or inspect.has_tf_dlg then
             return
         end
-        self:_showUntaggedDialoguePrompt()
+        self:_showUntaggedDialoguePrompt({ show_never = true })
     end)
 end
 
@@ -728,10 +797,10 @@ function TypeFolio:onShowBatchMenu()
         text_func = function()
             local info = self:_getDialogueCacheSummary()
             if info and info.count > 0 then
-                return T(tr("Clear dialogue copy cache (%1, %2 MB)…"),
+                return T(tr("Clear dialogue copy cache (%1, %2 MB)"),
                     tostring(info.count), string.format("%.1f", info.total_bytes / (1024 * 1024)))
             end
-            return tr("Clear dialogue copy cache…")
+            return tr("Clear dialogue copy cache")
         end,
         keep_menu_open = true,
         enabled_func = function()
@@ -1408,7 +1477,8 @@ function TypeFolio:_buildContext()
         clearDialogueCache = function() return self:_clearDialogueCache() end,
         enabledEffects = function(config) return enabledEffects(config) end,
         startOnboarding = function() return self:startOnboarding() end,
-        processCurrentBookWithPrefs = function() return self:_showUntaggedDialoguePrompt() end,
+        processCurrentBookWithPrefs = function() return self:_showUntaggedDialoguePrompt({ show_never = false }) end,
+        checkDialogueSupportAfterEnable = function() return self:_checkDialogueSupportAfterEnable() end,
     }
     return ctx
 end

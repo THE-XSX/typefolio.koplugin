@@ -152,8 +152,14 @@ end
 
 function TweakMenus.toggleDialogue(ctx)
     local config = ctx.getConfig(ctx.ui)
-    config.tweaks.dialogue_style = not config.tweaks.dialogue_style
+    local next_on = not config.tweaks.dialogue_style
+    config.tweaks.dialogue_style = next_on
     ctx.applyStyle(config)
+    if next_on and ctx.checkDialogueSupportAfterEnable then
+        UIManager:nextTick(function()
+            ctx.checkDialogueSupportAfterEnable()
+        end)
+    end
 end
 
 local function paramRadio(ctx, tweak_key, name, values, label_of)
@@ -236,9 +242,15 @@ local function tweakEnableItem(ctx, tweak_key, title)
         checked_func = function() return readConfig(ctx).tweaks[tweak_key] == true end,
         callback = function(touchmenu_instance)
             local config = ctx.getConfig(ctx.ui)
-            config.tweaks[tweak_key] = not config.tweaks[tweak_key]
+            local next_on = not config.tweaks[tweak_key]
+            config.tweaks[tweak_key] = next_on
             ctx.applyStyle(config)
             if touchmenu_instance then touchmenu_instance:updateItems() end
+            if tweak_key == "dialogue_style" and next_on and ctx.checkDialogueSupportAfterEnable then
+                UIManager:nextTick(function()
+                    ctx.checkDialogueSupportAfterEnable()
+                end)
+            end
         end,
         separator = true,
     }
@@ -1114,7 +1126,7 @@ function TweakMenus.tweakSubItems(ctx, key)
                 enabled_func = function() return false end,
             })
             table.insert(items, {
-                text = tr("Return to original book…"),
+                text = tr("Return to original book"),
                 keep_menu_open = false,
                 callback = function(touchmenu_instance)
                     UIManager:show(ConfirmBox:new{
@@ -1129,104 +1141,25 @@ function TweakMenus.tweakSubItems(ctx, key)
                     })
                 end,
             })
-            table.insert(items, {
-                text = tr("Regenerate dialogue copy…"),
-                keep_menu_open = true,
-                enabled_func = function()
-                    return ctx.canGenerateDialogueCopy and ctx.canGenerateDialogueCopy() or false
-                end,
-                callback = function(touchmenu_instance)
-                    if ctx.regenerateDialogueTaggedCopy then
-                        ctx.regenerateDialogueTaggedCopy(touchmenu_instance)
-                    end
-                end,
-            })
         elseif ctx.hasDialogueTagMarker and ctx.hasDialogueTagMarker() then
             table.insert(items, {
                 text = tr("Dialogue copy active"),
                 enabled_func = function() return false end,
             })
+        elseif type(doc_file) == "string" and doc_file:lower():match("%.epub$") then
             table.insert(items, {
-                text = tr("Export copy to folder…"),
+                text = tr("Fix dialogue"),
                 keep_menu_open = true,
-                enabled_func = function()
-                    return type(doc_file) == "string" and doc_file:lower():match("%.epub$") ~= nil
-                end,
                 callback = function()
-                    BatchCopySettings.exportCurrentBook(ctx)
-                end,
-            })
-        elseif ctx.hasExistingDialogueCopy and ctx.hasExistingDialogueCopy() then
-            table.insert(items, {
-                text = tr("Auto-open dialogue copy"),
-                keep_menu_open = true,
-                checked_func = function()
-                    return ctx.isAutoOpenDialogueCopyEnabled and ctx.isAutoOpenDialogueCopyEnabled()
-                end,
-                callback = function(touchmenu_instance)
-                    if ctx.setAutoOpenDialogueCopyEnabled then
-                        ctx.setAutoOpenDialogueCopyEnabled(not ctx.isAutoOpenDialogueCopyEnabled())
+                    if ctx.processCurrentBookWithPrefs then
+                        ctx.processCurrentBookWithPrefs()
                     end
-                    if touchmenu_instance then touchmenu_instance:updateItems() end
-                end,
-            })
-            table.insert(items, {
-                text = tr("Open dialogue copy"),
-                keep_menu_open = false,
-                callback = function(touchmenu_instance)
-                    if ctx.openDialogueTaggedCopy then
-                        ctx.openDialogueTaggedCopy(touchmenu_instance)
-                    end
-                end,
-            })
-            table.insert(items, {
-                text = tr("Regenerate dialogue copy…"),
-                keep_menu_open = true,
-                enabled_func = function()
-                    return ctx.canGenerateDialogueCopy and ctx.canGenerateDialogueCopy() or false
-                end,
-                callback = function(touchmenu_instance)
-                    if ctx.regenerateDialogueTaggedCopy then
-                        ctx.regenerateDialogueTaggedCopy(touchmenu_instance)
-                    end
-                end,
-            })
-        else
-            table.insert(items, {
-                text = tr("Generate dialogue copy…"),
-                enabled_func = function()
-                    return ctx.canGenerateDialogueCopy and ctx.canGenerateDialogueCopy() or false
-                end,
-                callback = function(touchmenu_instance)
-                    if ctx.generateDialogueTaggedCopy then
-                        ctx.generateDialogueTaggedCopy(touchmenu_instance)
-                    end
-                end,
-            })
-            table.insert(items, {
-                text = tr("Export copy to folder…"),
-                keep_menu_open = true,
-                enabled_func = function()
-                    return type(doc_file) == "string" and doc_file:lower():match("%.epub$") ~= nil
-                end,
-                callback = function()
-                    BatchCopySettings.exportCurrentBook(ctx)
-                end,
-            })
-            table.insert(items, {
-                text = tr("Overwrite this book (with backup)…"),
-                keep_menu_open = true,
-                enabled_func = function()
-                    return type(doc_file) == "string" and doc_file:lower():match("%.epub$") ~= nil
-                end,
-                callback = function()
-                    BatchCopySettings.overwriteCurrentBook(ctx)
                 end,
             })
         end
 
         table.insert(items, {
-            text = tr("Batch process folder…"),
+            text = tr("Batch process folder"),
             sub_item_table_func = function() return BatchCopySettings.items(ctx) end,
         })
 
@@ -1242,10 +1175,10 @@ function TweakMenus.tweakSubItems(ctx, key)
             text_func = function()
                 local info = getCacheSummary(false)
                 if info and info.count > 0 then
-                    return T(tr("Clear dialogue copy cache (%1, %2 MB)…"),
+                    return T(tr("Clear dialogue copy cache (%1, %2 MB)"),
                         tostring(info.count), string.format("%.1f", info.total_bytes / (1024 * 1024)))
                 end
-                return tr("Clear dialogue copy cache…")
+                return tr("Clear dialogue copy cache")
             end,
             keep_menu_open = true,
             enabled_func = function()
