@@ -27,7 +27,17 @@ function Engine:apply(value, opts)
     local config = self.config.normalize(value)
     local css = self.build_tweak_css(config)
     local css_changed = css ~= self.last_css
-    local painter_enabled = config.underline == "all_lines" and self.painter_available()
+    local dlg_params = config.tweak_params and config.tweak_params.dialogue_style
+    local default_tint_height = self.config.TINT_HEIGHT_DEFAULT or 100
+    local cur_tint_height = self.config.normalizeTintHeight
+        and self.config.normalizeTintHeight(dlg_params and dlg_params.tint_height)
+        or default_tint_height
+    local dialogue_tint_painter = config.tweaks and config.tweaks.dialogue_style == true
+        and (not dlg_params or dlg_params.tint ~= false)
+        and cur_tint_height ~= default_tint_height
+        and not (config.vertical_layout and config.vertical_layout.enabled == true)
+    local painter_enabled = (config.underline == "all_lines" or dialogue_tint_painter)
+        and self.painter_available()
 
     local persist = opts.persist ~= false
     if persist then self.persist(config) end

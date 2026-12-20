@@ -147,4 +147,56 @@ function TextNodes.utf8Chars(text)
     return out
 end
 
+-- Extracts normalized inner text of dialogue-classed <span> elements in order.
+-- Supports nested <span> elements without prematurely closing the outer match.
+function TextNodes.extractDialogueSpans(html)
+    local out = {}
+    if type(html) ~= "string" or html == "" then return out end
+    local lowered = html:lower()
+    local pos = 1
+    while pos <= #lowered do
+        local open_s, open_e = lowered:find("<span[^>]*>", pos)
+        if not open_s then break end
+        local tag_str = lowered:sub(open_s, open_e)
+        local is_dlg_tag = tag_str:find("tf%-dlg", 1) ~= nil
+            or tag_str:find("dialogue", 1, true) ~= nil
+            or tag_str:find("dialog", 1, true) ~= nil
+            or tag_str:find("speech", 1, true) ~= nil
+            or tag_str:find("quote%-text", 1) ~= nil
+            or tag_str:find('["\'%s]dlg["\'%s]', 1) ~= nil
+        if is_dlg_tag then
+            local depth = 1
+            local scan = open_e + 1
+            local close_s, close_e
+            while scan <= #lowered and depth > 0 do
+                local next_open_s, next_open_e = lowered:find("<span[^>]*>", scan)
+                local next_close_s, next_close_e = lowered:find("</%s*span%s*>", scan)
+                if not next_close_s then break end
+                if next_open_s and next_open_s < next_close_s then
+                    depth = depth + 1
+                    scan = next_open_e + 1
+                else
+                    depth = depth - 1
+                    if depth == 0 then
+                        close_s, close_e = next_close_s, next_close_e
+                    end
+                    scan = next_close_e + 1
+                end
+            end
+            if close_s then
+                local inner = TextNodes.normalize(html:sub(open_e + 1, close_s - 1))
+                if inner ~= "" then
+                    out[#out + 1] = inner
+                end
+                pos = close_e + 1
+            else
+                pos = open_e + 1
+            end
+        else
+            pos = open_e + 1
+        end
+    end
+    return out
+end
+
 return TextNodes

@@ -72,6 +72,40 @@ for _, entry in ipairs(Config.FONT_COLOR_PRESETS) do
 end
 Config.FONT_COLOR_SET = toSet(Config.FONT_COLOR_IDS)
 
+-- Dialogue background tint color SSOT (tuned for colour e-ink highlighter look).
+Config.TINT_COLOR_PRESETS = {
+    { id = "gray",   hex = nil,       label = "Default gray" },
+    { id = "yellow", hex = "#F2C94C", label = "Warm yellow" },
+    { id = "amber",  hex = "#F2994A", label = "Amber orange" },
+    { id = "green",  hex = "#4CAF50", label = "Mint green" },
+    { id = "teal",   hex = "#26A69A", label = "Soft teal" },
+    { id = "blue",   hex = "#3B82F6", label = "Sky blue" },
+    { id = "indigo", hex = "#6366F1", label = "Soft indigo" },
+    { id = "pink",   hex = "#EC4899", label = "Blush pink" },
+    { id = "red",    hex = "#E55353", label = "Coral red" },
+    { id = "purple", hex = "#9B51E0", label = "Lavender" },
+    { id = "sepia",  hex = "#C49A6C", label = "Parchment" },
+}
+Config.TINT_COLOR_IDS = {}
+Config.TINT_COLOR_HEX = {}
+Config.TINT_COLOR_LABELS = {}
+for _, entry in ipairs(Config.TINT_COLOR_PRESETS) do
+    table.insert(Config.TINT_COLOR_IDS, entry.id)
+    Config.TINT_COLOR_LABELS[entry.id] = entry.label
+    if entry.hex then
+        Config.TINT_COLOR_HEX[entry.id] = entry.hex
+    end
+end
+Config.TINT_COLOR_SET = toSet(Config.TINT_COLOR_IDS)
+
+Config.TINT_ALPHA = {
+    gray  = { light = 0.08, medium = 0.16, strong = 0.25 },
+    color = { light = 0.16, medium = 0.28, strong = 0.42 },
+}
+Config.TINT_HEIGHT_MIN = 20
+Config.TINT_HEIGHT_MAX = 120
+Config.TINT_HEIGHT_DEFAULT = 100
+
 -- Vertical typesetting SSOT.
 Config.VERTICAL_LINE_SIDES = { "left", "right" }
 Config.VERTICAL_PARAGRAPH_MODES = { "flow", "column" }
@@ -368,6 +402,76 @@ function Config.isValidFontColor(value)
     return Config.normalizeHexColor(value) ~= nil
 end
 
+function Config.normalizeTintColor(value)
+    if type(value) ~= "string" or value == "" or value == "default" or value == "gray" then
+        return "gray"
+    end
+    if Config.TINT_COLOR_SET[value] then return value end
+    return Config.normalizeHexColor(value) or "gray"
+end
+
+function Config.isValidTintColor(value)
+    if type(value) ~= "string" then return false end
+    if value == "default" or Config.TINT_COLOR_SET[value] then return true end
+    return Config.normalizeHexColor(value) ~= nil
+end
+
+function Config.resolveTintColorHex(value)
+    if type(value) ~= "string" or value == "" or value == "default" or value == "gray" then
+        return nil
+    end
+    if Config.TINT_COLOR_HEX[value] then return Config.TINT_COLOR_HEX[value] end
+    return Config.normalizeHexColor(value)
+end
+
+function Config.resolveTintColorRGB(value)
+    local hex = Config.resolveTintColorHex(value)
+    if not hex then return nil end
+    local r = tonumber(hex:sub(2, 3), 16)
+    local g = tonumber(hex:sub(4, 5), 16)
+    local b = tonumber(hex:sub(6, 7), 16)
+    if not (r and g and b) then return nil end
+    return r, g, b
+end
+
+function Config.resolveTintAlpha(tint_color, tint_level)
+    local r = Config.resolveTintColorRGB(tint_color)
+    local bucket = r and Config.TINT_ALPHA.color or Config.TINT_ALPHA.gray
+    return bucket[tint_level] or bucket.light
+end
+
+function Config.resolveTintCss(tint_color, tint_level)
+    local alpha = Config.resolveTintAlpha(tint_color, tint_level)
+    local r, g, b = Config.resolveTintColorRGB(tint_color)
+    if not r then
+        return string.format("rgba(0, 0, 0, %.2f)", alpha)
+    end
+    return string.format("rgba(%d, %d, %d, %.2f)", r, g, b, alpha)
+end
+
+function Config.resolveTintBlendedHex(tint_color, tint_level)
+    local alpha = Config.resolveTintAlpha(tint_color, tint_level)
+    local r, g, b = Config.resolveTintColorRGB(tint_color)
+    if not r then
+        r, g, b = 0, 0, 0
+    end
+    local br = math.floor(r * alpha + 255 * (1 - alpha) + 0.5)
+    local bg = math.floor(g * alpha + 255 * (1 - alpha) + 0.5)
+    local bb = math.floor(b * alpha + 255 * (1 - alpha) + 0.5)
+    return string.format("#%02X%02X%02X", br, bg, bb)
+end
+
+function Config.normalizeTintHeight(value)
+    local num = tonumber(value)
+    if not num or num ~= num then
+        return Config.TINT_HEIGHT_DEFAULT
+    end
+    local rounded = math.floor(num + 0.5)
+    if rounded < Config.TINT_HEIGHT_MIN then return Config.TINT_HEIGHT_MIN end
+    if rounded > Config.TINT_HEIGHT_MAX then return Config.TINT_HEIGHT_MAX end
+    return rounded
+end
+
 function Config.defaults()
     return {
         schema_version = Config.SCHEMA_VERSION,
@@ -505,6 +609,12 @@ function Config.normalize(value)
         end
         if dlg_params.font_color ~= nil then
             dlg_params.font_color = Config.normalizeFontColor(dlg_params.font_color)
+        end
+        if dlg_params.tint_color ~= nil then
+            dlg_params.tint_color = Config.normalizeTintColor(dlg_params.tint_color)
+        end
+        if dlg_params.tint_height ~= nil then
+            dlg_params.tint_height = Config.normalizeTintHeight(dlg_params.tint_height)
         end
     end
     local body_params = config.tweak_params.body_color

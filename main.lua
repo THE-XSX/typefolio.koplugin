@@ -601,6 +601,7 @@ function TypeFolio:onReaderReady()
     }
     self.painter = Painter:new{
         context = self.book_context,
+        ui = self.ui,
     }
     self.header_painter = HeaderPainter:new{
         context = self.book_context,

@@ -21,7 +21,10 @@ local CSSTemplates = {}
 -- 每个特效是 function(params) -> css；params 缺省时由各自的 defaults 兜底。
 CSSTemplates.tweak_defaults = {
     body_color = { font_color = "default", include_headings = false },
-    dialogue_style = { tint = true, tint_level = "light", font_color = "default", bold = false, italic = false, font_family = "" },
+    dialogue_style = {
+        tint = true, tint_level = "light", tint_color = "gray", tint_height = 100,
+        font_color = "default", bold = false, italic = false, font_family = "",
+    },
     header_border = { border = "both", line_style = "solid", thickness = 1, centered = true,
         include_centered = true, bold = false, title_size = "keep", title_spacing = "keep" },
     chapter_pagebreak = { include_centered = true },
@@ -35,6 +38,7 @@ CSSTemplates.tweak_defaults = {
 -- 参数取值域，菜单与模板共用一份，避免两处各写各的
 CSSTemplates.tweak_options = {
     tint_level = { "light", "medium", "strong" },
+    tint_color = Config.TINT_COLOR_IDS,
     font_color = Config.FONT_COLOR_IDS,
     line_style = { "solid", "dashed", "dotted" },
     border = { "both", "bottom", "top", "left", "none" },
@@ -110,14 +114,11 @@ CSSTemplates.layout_tweaks = {
         local italic = params and params.italic
         if italic == nil then italic = defaults.italic end
         local tint_level = (params and params.tint_level) or defaults.tint_level
+        local tint_color = Config.normalizeTintColor(params and params.tint_color or defaults.tint_color)
+        local tint_height = Config.normalizeTintHeight(params and params.tint_height or defaults.tint_height)
         local font_color = (params and params.font_color) or defaults.font_color or "default"
         local font_family = Config.sanitizeFontFamily(params and params.font_family or defaults.font_family)
 
-        local tint_colors = {
-            light  = "rgba(0, 0, 0, 0.08)",
-            medium = "rgba(0, 0, 0, 0.16)",
-            strong = "rgba(0, 0, 0, 0.25)",
-        }
         local resolved_color = Config.resolveFontColorHex(font_color)
 
         -- Emit only declarations that are actively requested so e.g. switching dialogue
@@ -137,8 +138,12 @@ CSSTemplates.layout_tweaks = {
         if italic then
             table.insert(decls, "font-style: italic !important;")
         end
-        if tint then
-            local bg = tint_colors[tint_level] or tint_colors.light
+        -- When tint_height == 100%, let crengine draw the full-height background natively
+        -- (zero page-turn overhead). When tint_height != 100%, crengine CSS cannot resize
+        -- inline span background heights symmetrically, so omit CSS background-color and
+        -- let Painter render the centered highlight bar directly over the text line.
+        if tint and tint_height == Config.TINT_HEIGHT_DEFAULT then
+            local bg = Config.resolveTintCss(tint_color, tint_level)
             table.insert(decls, string.format("background-color: %s !important;", bg))
             table.insert(decls, "padding: 0 2px !important;")
             table.insert(decls, "border-radius: 2px;")

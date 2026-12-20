@@ -65,12 +65,19 @@ local TITLE_SPACING_LABELS = {
     airy = "Airy",
 }
 local FONT_COLOR_LABELS = Config.FONT_COLOR_LABELS
+local TINT_COLOR_LABELS = Config.TINT_COLOR_LABELS
 
 local GRAYSCALE_COLOR_IDS = { "black", "dark", "medium", "light" }
 local READING_COLOR_IDS = {
     "ink_blue", "indigo", "slate", "forest", "teal",
     "sepia", "ochre", "burgundy", "crimson", "plum",
 }
+local READING_TINT_COLOR_IDS = {}
+for _, id in ipairs(Config.TINT_COLOR_IDS) do
+    if id ~= "gray" then
+        table.insert(READING_TINT_COLOR_IDS, id)
+    end
+end
 
 local function formatFontColorLabel(tr, value)
     if type(value) ~= "string" or value == "" or value == "default" then
@@ -81,6 +88,36 @@ local function formatFontColorLabel(tr, value)
         return tr(preset_label)
     end
     return Config.normalizeHexColor(value) or tr("Default")
+end
+
+local function formatTintColorLabel(tr, value)
+    local norm = Config.normalizeTintColor(value)
+    if norm == "gray" then
+        return tr("Default gray")
+    end
+    local preset_label = TINT_COLOR_LABELS[norm]
+    if preset_label then
+        return tr(preset_label)
+    end
+    return Config.normalizeHexColor(norm) or tr("Default gray")
+end
+
+local function formatTintSummary(tr, on, level, tint_color, tint_height)
+    if not on then return tr("Disabled") end
+    local norm_color = Config.normalizeTintColor(tint_color)
+    local norm_height = Config.normalizeTintHeight(tint_height)
+    local parts = {}
+    if norm_color ~= "gray" then
+        table.insert(parts, formatTintColorLabel(tr, norm_color))
+        local depth_labels = { light = "Light", medium = "Medium", strong = "Dark" }
+        table.insert(parts, tr(depth_labels[level] or "Light"))
+    else
+        table.insert(parts, tr(TINT_LEVEL_LABELS[level] or "Light gray"))
+    end
+    if norm_height ~= Config.TINT_HEIGHT_DEFAULT then
+        table.insert(parts, string.format("%d%%", norm_height))
+    end
+    return table.concat(parts, " · ")
 end
 
 local function readConfig(ctx)
@@ -206,6 +243,142 @@ local function tweakEnableItem(ctx, tweak_key, title)
     }
 end
 
+local function requireFontList()
+    local ok_fl, FontList = pcall(require, "fontlist")
+    if ok_fl and FontList then return FontList end
+    ok_fl, FontList = pcall(require, "ui/fontlist")
+    if ok_fl and FontList then return FontList end
+    return nil
+end
+
+local function ensureFontInfoLoaded(FontList)
+    if not FontList or type(FontList.getFontList) ~= "function" then return end
+    if type(FontList.fontinfo) == "table" and next(FontList.fontinfo) ~= nil then
+        return
+    end
+    pcall(function() return FontList:getFontList() end)
+end
+
+local function preferredFontLangs(tr)
+    local lang
+    local grs = rawget(_G, "G_reader_settings")
+    if grs and type(grs.readSetting) == "function" then
+        local plugin_lang = grs:readSetting("typefolio_language")
+        if type(plugin_lang) == "string" and plugin_lang ~= "" and plugin_lang ~= "auto" then
+            lang = plugin_lang
+        else
+            local global_lang = grs:readSetting("language")
+            if type(global_lang) == "string" and global_lang ~= "" then
+                lang = global_lang
+            end
+        end
+    end
+    if not lang and type(tr) == "function" and tr("Default") == "默认" then
+        lang = "zh_CN"
+    end
+    if not lang then return {} end
+    local norm = lang:lower():gsub("_", "-")
+    local out = { norm }
+    local base = norm:match("^(%w+)")
+    if base == "zh" then
+        local is_trad = norm == "zh-tw" or norm == "zh-hk" or norm == "zh-mo" or norm == "zh-hant"
+        local extras = is_trad
+            and { "zh-tw", "zh-hant", "zh-hk", "zh-mo", "zh", "zh-cn", "zh-hans" }
+            or  { "zh-cn", "zh-hans", "zh", "zh-sg", "zh-tw", "zh-hant", "zh-hk" }
+        for _, code in ipairs(extras) do
+            if code ~= norm then table.insert(out, code) end
+        end
+    elseif base and base ~= norm then
+        table.insert(out, base)
+    end
+    return out
+end
+
+local function pickLocalizedNameFromEntry(entry, langs)
+    if type(entry) ~= "table" or type(entry.names) ~= "table" then return nil end
+    for _, code in ipairs(langs) do
+        local alt = entry.names[code]
+        if type(alt) == "table" then
+            -- OpenType Name IDs: 4 = FULL_NAME, 16 = TYPOGRAPHIC_FAMILY, 1 = FONT_FAMILY
+            local name = alt[4] or alt[16] or alt[1]
+            if type(name) == "string" then
+                local trimmed = name:gsub("^%s+", ""):gsub("%s+$", "")
+                if trimmed ~= "" then return trimmed end
+            end
+        end
+    end
+    return nil
+end
+
+local function cleanDisplayFontName(name)
+    if type(name) ~= "string" then return nil end
+    local trimmed = name:gsub("[%c]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if trimmed == "" then return nil end
+    return trimmed
+end
+
+local function resolveFontDisplayName(face, ctx, cre, FontList, langs)
+    if type(face) ~= "string" or face == "" then return "" end
+    if ctx and type(ctx.formatFontName) == "function" then
+        local custom = cleanDisplayFontName(ctx.formatFontName(face))
+        if custom then return custom end
+    end
+    if not cre then
+        local ok_cre, mod = pcall(require, "libs/libkoreader-cre")
+        if ok_cre then cre = mod end
+    end
+    if not FontList then
+        FontList = requireFontList()
+    end
+    if FontList then
+        ensureFontInfoLoaded(FontList)
+    end
+    langs = langs or preferredFontLangs(ctx and ctx.tr)
+
+    local file, idx
+    if cre and type(cre.getFontFaceFilenameAndFaceIndex) == "function" then
+        local ok_f, f, i = pcall(cre.getFontFaceFilenameAndFaceIndex, face)
+        if not ok_f or type(f) ~= "string" or f == "" then
+            ok_f, f, i = pcall(cre.getFontFaceFilenameAndFaceIndex, face, false, false)
+        end
+        if ok_f and type(f) == "string" and f ~= "" then
+            file, idx = f, tonumber(i) or 0
+        end
+    end
+
+    -- 1. Match against preferred UI language (including plugin's own language override).
+    if FontList and type(FontList.fontinfo) == "table" and file then
+        local coll = FontList.fontinfo[file]
+        local entry = type(coll) == "table" and coll[idx + 1] or nil
+        local picked = cleanDisplayFontName(pickLocalizedNameFromEntry(entry, langs))
+        if picked then return picked end
+    end
+
+    -- 2. Try KOReader's official localized font name helper.
+    if FontList and type(FontList.getLocalizedFontName) == "function" and file then
+        local ok_l, localized = pcall(function()
+            return FontList:getLocalizedFontName(file, idx or 0)
+        end)
+        local cleaned = ok_l and cleanDisplayFontName(localized) or nil
+        if cleaned then return cleaned end
+    end
+
+    -- 3. Fallback: look up FontList.fontnames[face] if path did not match fontinfo.
+    if FontList and type(FontList.fontnames) == "table" then
+        local nlist = FontList.fontnames[face]
+        if type(nlist) == "table" then
+            for _, entry in ipairs(nlist) do
+                local picked = cleanDisplayFontName(pickLocalizedNameFromEntry(entry, langs))
+                if picked then return picked end
+            end
+        end
+    end
+
+    return face
+end
+
+TweakMenus.resolveFontDisplayName = resolveFontDisplayName
+
 local function listAvailableFontFaces(ctx)
     if type(ctx.listFontFaces) == "function" then
         return ctx.listFontFaces()
@@ -227,8 +400,8 @@ local function listAvailableFontFaces(ctx)
         if ok_faces then collect(cre_faces) end
     end
     if #faces == 0 then
-        local ok_fl, FontList = pcall(require, "ui/fontlist")
-        if ok_fl and FontList and type(FontList.getFontList) == "function" then
+        local FontList = requireFontList()
+        if FontList and type(FontList.getFontList) == "function" then
             local ok_list, fl_faces = pcall(function() return FontList:getFontList() end)
             if ok_list then collect(fl_faces) end
         end
@@ -416,12 +589,40 @@ function TweakMenus.dialogueFontItems(ctx)
     }
 
     local faces = listAvailableFontFaces(ctx)
+    local ok_cre, cre = pcall(require, "libs/libkoreader-cre")
+    cre = ok_cre and cre or nil
+    local FontList = requireFontList()
+    if FontList then ensureFontInfoLoaded(FontList) end
+    local langs = preferredFontLangs(tr)
+
+    local display_of = {}
+    local display_counts = {}
+    for _, face in ipairs(faces) do
+        local label = resolveFontDisplayName(face, ctx, cre, FontList, langs)
+        display_of[face] = label
+        display_counts[label] = (display_counts[label] or 0) + 1
+    end
+
+    local entries = {}
+    for _, face in ipairs(faces) do
+        local label = display_of[face]
+        if display_counts[label] > 1 and label ~= face then
+            label = string.format("%s (%s)", label, face)
+        end
+        table.insert(entries, { face = face, label = label })
+    end
+    table.sort(entries, function(a, b)
+        if a.label == b.label then return a.face < b.face end
+        return a.label < b.label
+    end)
+
     local active = currentFont()
     local active_listed = (active == "")
-    for _, face in ipairs(faces) do
+    for _, entry in ipairs(entries) do
+        local face = entry.face
         if face == active then active_listed = true end
         table.insert(items, {
-            text = face,
+            text = entry.label,
             radio = true,
             keep_menu_open = true,
             checked_func = function() return currentFont() == face end,
@@ -431,8 +632,9 @@ function TweakMenus.dialogueFontItems(ctx)
         })
     end
     if not active_listed and active ~= "" then
+        local active_label = resolveFontDisplayName(active, ctx, cre, FontList, langs)
         table.insert(items, 2, {
-            text = T(tr("%1 (saved)"), active),
+            text = T(tr("%1 (saved)"), active_label),
             radio = true,
             keep_menu_open = true,
             checked_func = function() return currentFont() == active end,
@@ -441,12 +643,118 @@ function TweakMenus.dialogueFontItems(ctx)
             end,
         })
     end
-    if #faces == 0 then
+    if #entries == 0 then
         table.insert(items, {
             text = tr("No additional fonts detected"),
             enabled = false,
         })
     end
+    return items
+end
+
+local function openCustomTintColorDialog(ctx, touchmenu_instance)
+    local tr = ctx.tr
+    local T = ctx.T
+    local current = Config.normalizeTintColor(getParam(ctx, "dialogue_style", "tint_color"))
+    local initial = Config.resolveTintColorHex(current) or ""
+
+    local dialog
+    dialog = InputDialog:new{
+        title = tr("Enter hex color (e.g. #2B4C7E)"),
+        input = initial,
+        buttons = {{
+            {
+                text = tr("Cancel"),
+                id = "close",
+                callback = function() UIManager:close(dialog) end,
+            },
+            {
+                text = tr("Set"),
+                is_enter_default = true,
+                callback = function()
+                    local hex = Config.normalizeHexColor(dialog:getInputText())
+                    if not hex then
+                        ctx.notify(tr("Enter a valid hex color (e.g. #2B4C7E)"))
+                        return
+                    end
+                    local config = ctx.getConfig(ctx.ui)
+                    config.tweak_params.dialogue_style = config.tweak_params.dialogue_style or {}
+                    config.tweak_params.dialogue_style.tint_color = hex
+                    config.tweak_params.dialogue_style.tint = true
+                    ctx.applyStyle(config)
+                    ctx.notify(T(tr("Background tint color set to %1"), hex))
+                    UIManager:close(dialog)
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function TweakMenus.dialogueTintColorItems(ctx)
+    local tr = ctx.tr
+    local T = ctx.T
+    local isTintOn = function()
+        return getParam(ctx, "dialogue_style", "tint") == true
+    end
+    local currentColor = function()
+        return Config.normalizeTintColor(getParam(ctx, "dialogue_style", "tint_color"))
+    end
+    local isCustomHex = function()
+        local val = currentColor()
+        return val ~= "gray" and TINT_COLOR_LABELS[val] == nil and Config.normalizeHexColor(val) ~= nil
+    end
+    local selectColor = function(value, touchmenu_instance)
+        setParam(ctx, "dialogue_style", "tint_color", value)
+        if touchmenu_instance then touchmenu_instance:updateItems() end
+    end
+
+    local items = {
+        {
+            text = tr("Default gray"),
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = isTintOn,
+            checked_func = function() return currentColor() == "gray" end,
+            callback = function(touchmenu_instance)
+                selectColor("gray", touchmenu_instance)
+            end,
+            separator = true,
+        },
+        {
+            text_func = function()
+                if isCustomHex() then
+                    return T(tr("Custom hex color (%1)…"), currentColor())
+                end
+                return tr("Custom hex color…")
+            end,
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = isTintOn,
+            checked_func = isCustomHex,
+            callback = function(touchmenu_instance)
+                openCustomTintColorDialog(ctx, touchmenu_instance)
+            end,
+            separator = true,
+        },
+    }
+
+    for _, id in ipairs(READING_TINT_COLOR_IDS) do
+        local hex = Config.TINT_COLOR_HEX[id]
+        table.insert(items, {
+            text = string.format("%s (%s)", tr(TINT_COLOR_LABELS[id] or id), hex),
+            radio = true,
+            keep_menu_open = true,
+            enabled_func = isTintOn,
+            checked_func = function() return currentColor() == id end,
+            callback = function(touchmenu_instance)
+                selectColor(id, touchmenu_instance)
+            end,
+        })
+    end
+
     return items
 end
 
@@ -459,6 +767,12 @@ function TweakMenus.dialogueTintItems(ctx)
     end
     local currentLevel = function()
         return getParam(ctx, "dialogue_style", "tint_level") or "light"
+    end
+    local currentColor = function()
+        return Config.normalizeTintColor(getParam(ctx, "dialogue_style", "tint_color"))
+    end
+    local currentHeight = function()
+        return Config.normalizeTintHeight(getParam(ctx, "dialogue_style", "tint_height"))
     end
 
     local items = {
@@ -491,6 +805,41 @@ function TweakMenus.dialogueTintItems(ctx)
             end,
         })
     end
+    items[#items].separator = true
+
+    table.insert(items, {
+        text_func = function()
+            return T(tr("Background tint color: %1"), formatTintColorLabel(tr, currentColor()))
+        end,
+        enabled_func = isTintOn,
+        sub_item_table_func = function() return TweakMenus.dialogueTintColorItems(ctx) end,
+    })
+
+    table.insert(items, {
+        text_func = function()
+            return T(tr("Background tint height: %1"), string.format("%d%%", currentHeight()))
+        end,
+        keep_menu_open = true,
+        enabled_func = isTintOn,
+        callback = function(touchmenu_instance)
+            UIManager:show(SpinWidget:new{
+                title_text = tr("Background tint height"),
+                value = currentHeight(),
+                value_min = Config.TINT_HEIGHT_MIN,
+                value_max = Config.TINT_HEIGHT_MAX,
+                value_step = 5,
+                value_hold_step = 10,
+                unit = "%",
+                default_value = Config.TINT_HEIGHT_DEFAULT,
+                ok_always_enabled = true,
+                callback = function(spin)
+                    setParam(ctx, "dialogue_style", "tint_height",
+                        Config.normalizeTintHeight(spin.value))
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            })
+        end,
+    })
 
     return items
 end
@@ -640,7 +989,8 @@ function TweakMenus.tweakSubItems(ctx, key)
         table.insert(items, {
             text_func = function()
                 local font = Config.sanitizeFontFamily(getParam(ctx, "dialogue_style", "font_family"))
-                return T(tr("Dialogue font: %1"), font ~= "" and font or tr("Follow body font"))
+                local label = font ~= "" and resolveFontDisplayName(font, ctx) or tr("Follow body font")
+                return T(tr("Dialogue font: %1"), label)
             end,
             enabled_func = function() return readConfig(ctx).tweaks[key] == true end,
             sub_item_table_func = function() return TweakMenus.dialogueFontItems(ctx) end,
@@ -656,9 +1006,11 @@ function TweakMenus.tweakSubItems(ctx, key)
         table.insert(items, {
             text_func = function()
                 local on = getParam(ctx, "dialogue_style", "tint") == true
-                local val = getParam(ctx, "dialogue_style", "tint_level") or "light"
+                local level = getParam(ctx, "dialogue_style", "tint_level") or "light"
+                local tint_color = getParam(ctx, "dialogue_style", "tint_color")
+                local tint_height = getParam(ctx, "dialogue_style", "tint_height")
                 return T(tr("Font background tint: %1"),
-                    on and tr(TINT_LEVEL_LABELS[val] or "Light gray") or tr("Disabled"))
+                    formatTintSummary(tr, on, level, tint_color, tint_height))
             end,
             keep_menu_open = true,
             enabled_func = function() return readConfig(ctx).tweaks[key] == true end,

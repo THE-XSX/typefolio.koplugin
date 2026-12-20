@@ -127,6 +127,8 @@ local PARAM_RULES = {
     dialogue_style = {
         tint = "boolean",
         tint_level = { "light", "medium", "strong" },
+        tint_color = "tint_color",
+        tint_height = { min = Config.TINT_HEIGHT_MIN, max = Config.TINT_HEIGHT_MAX },
         font_color = "font_color",
         bold = "boolean",
         italic = "boolean",
@@ -191,6 +193,10 @@ local function validateParams(config)
                 end
             elseif rule == "font_color" then
                 if type(value) ~= "string" or not Config.isValidFontColor(value) then
+                    return nil, name .. " has an unsupported value"
+                end
+            elseif rule == "tint_color" then
+                if type(value) ~= "string" or not Config.isValidTintColor(value) then
                     return nil, name .. " has an unsupported value"
                 end
             elseif rule.min then
@@ -354,6 +360,15 @@ local function validateConfig(value)
             local raw_fc = value.tweak_params.dialogue_style.font_color
             if raw_fc ~= nil and not Config.isValidFontColor(raw_fc) then
                 return nil, "font_color has an unsupported value"
+            end
+            local raw_tc = value.tweak_params.dialogue_style.tint_color
+            if raw_tc ~= nil and not Config.isValidTintColor(raw_tc) then
+                return nil, "tint_color has an unsupported value"
+            end
+            local raw_th = value.tweak_params.dialogue_style.tint_height
+            if raw_th ~= nil and (type(raw_th) ~= "number" or raw_th ~= raw_th
+                    or raw_th < Config.TINT_HEIGHT_MIN or raw_th > Config.TINT_HEIGHT_MAX) then
+                return nil, "tint_height is out of range"
             end
         end
         if type(value.tweak_params.body_color) == "table" then

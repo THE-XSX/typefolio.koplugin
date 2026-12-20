@@ -47,12 +47,6 @@ local NO_COLUMN_END = {
     ["("] = true, ["["] = true, ["{"] = true,
 }
 
-local DIALOGUE_TINT_ALPHA = {
-    light = 0.08,
-    medium = 0.16,
-    strong = 0.25,
-}
-
 local function safeRequire(name, override)
     if override ~= nil then return override end
     local ok, mod = pcall(require, name)
@@ -717,44 +711,21 @@ local function markDialogueSpansInBlock(block_chars, block_text, html, dlg_enabl
     -- 1. Prefer explicit dialogue class spans (<span class="tf-dlg">, .dialogue, etc.)
     local has_dlg_class = false
     if type(html) == "string" and html ~= "" then
-        local lowered = html:lower()
-        local pos = 1
+        local spans = TextNodes.extractDialogueSpans(html)
         local search_from = 1
-        while pos <= #lowered do
-            local open_s, open_e = lowered:find("<span[^>]*>", pos)
-            if not open_s then break end
-            local tag_str = lowered:sub(open_s, open_e)
-            local is_dlg_tag = tag_str:find("tf%-dlg", 1) ~= nil
-                or tag_str:find("dialogue", 1, true) ~= nil
-                or tag_str:find("dialog", 1, true) ~= nil
-                or tag_str:find("speech", 1, true) ~= nil
-                or tag_str:find("quote%-text", 1) ~= nil
-                or tag_str:find('["\'%s]dlg["\'%s]', 1) ~= nil
-            if is_dlg_tag then
-                local close_s, close_e = lowered:find("</%s*span%s*>", open_e + 1)
-                if close_s then
-                    local inner = TextNodes.normalize(html:sub(open_e + 1, close_s - 1))
-                    if inner ~= "" then
-                        local f, l = block_text:find(inner, search_from, true)
-                        if not f and search_from > 1 then
-                            f, l = block_text:find(inner, 1, true)
-                        end
-                        if f and l then
-                            has_dlg_class = true
-                            search_from = l + 1
-                            for _, ch in ipairs(block_chars) do
-                                if ch.byte_start >= f and ch.byte_end <= l then
-                                    ch.is_dialogue = true
-                                end
-                            end
-                        end
+        for _, inner in ipairs(spans) do
+            local f, l = block_text:find(inner, search_from, true)
+            if not f and search_from > 1 then
+                f, l = block_text:find(inner, 1, true)
+            end
+            if f and l then
+                has_dlg_class = true
+                search_from = l + 1
+                for _, ch in ipairs(block_chars) do
+                    if ch.byte_start >= f and ch.byte_end <= l then
+                        ch.is_dialogue = true
                     end
-                    pos = close_e + 1
-                else
-                    pos = open_e + 1
                 end
-            else
-                pos = open_e + 1
             end
         end
     end
@@ -1162,9 +1133,18 @@ function VerticalEngine:_attachDocumentHooks()
         local dlg_color = dlg_hex and engine:_resolveColor(dlg_hex, body_color) or body_color
         local dlg_bold = dlg_on and dlg_params and dlg_params.bold == true
         local dlg_tint_alpha = nil
+        local dlg_tint_color = "gray"
+        local dlg_tint_height = Config.TINT_HEIGHT_DEFAULT
+        local dlg_tint_paint_color = nil
         if dlg_on and (not dlg_params or dlg_params.tint ~= false) then
             local level = (dlg_params and dlg_params.tint_level) or "light"
-            dlg_tint_alpha = DIALOGUE_TINT_ALPHA[level] or 0.08
+            dlg_tint_color = Config.normalizeTintColor(dlg_params and dlg_params.tint_color)
+            dlg_tint_height = Config.normalizeTintHeight(dlg_params and dlg_params.tint_height)
+            dlg_tint_alpha = Config.resolveTintAlpha(dlg_tint_color, level)
+            if dlg_tint_color ~= "gray" then
+                local blended_hex = Config.resolveTintBlendedHex(dlg_tint_color, level)
+                dlg_tint_paint_color = engine:_resolveColor(blended_hex, nil)
+            end
         end
 
         local function paintRules()
@@ -1257,7 +1237,22 @@ function VerticalEngine:_attachDocumentHooks()
 
             for _, ch in ipairs(layout.chars) do
                 if dlg_tint_alpha and ch.is_dialogue then
-                    target:darkenRect(x + ch.x, y + ch.y, ch.w, ch.h, dlg_tint_alpha)
+                    local ratio = dlg_tint_height / 100
+                    local bar_w = math.max(1, math.floor(ch.w * ratio + 0.5))
+                    local bar_x = math.floor(x + ch.x + (ch.w - bar_w) / 2 + 0.5)
+                    local bar_y = math.floor(y + ch.y)
+                    local bar_h = math.max(1, math.floor(ch.h + 0.5))
+                    if dlg_tint_paint_color then
+                        if Blitbuffer.isColor8(dlg_tint_paint_color) then
+                            target:paintRect(bar_x, bar_y, bar_w, bar_h, dlg_tint_paint_color)
+                        elseif type(target.paintRectRGB32) == "function" then
+                            target:paintRectRGB32(bar_x, bar_y, bar_w, bar_h, dlg_tint_paint_color)
+                        else
+                            target:paintRect(bar_x, bar_y, bar_w, bar_h, dlg_tint_paint_color)
+                        end
+                    else
+                        target:darkenRect(bar_x, bar_y, bar_w, bar_h, dlg_tint_alpha)
+                    end
                 end
                 if ch.display_char ~= " " and ch.display_char ~= "\t" then
                     local face = ch.is_heading and heading_face
